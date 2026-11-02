@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0
+
+- Restrict Calibration library to stacked DARK, FLAT, BIAS and DARKFLAT masters, with confirmed session usage and duplicate-status filters.
+- Share metadata candidate grouping and version-scoped hash verification between Todo and calibration review.
+- Restrict Image catalog to stacked/processed XISF, PNG, JPG, JPEG and TIFF outputs and add real thumbnails, paging and optical-train assignment.
+- Keep raw-light optical-train assignment in Sessions & campaigns and visual acquisition previews in Image gallery.
+- Add strict view/filter, calibration-ancestry, duplicate-evidence and API regression checks.
+
 ## 0.8.0
 
 - Add registered folder trees and paged file lists for targets and sessions.

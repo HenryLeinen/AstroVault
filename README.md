@@ -1,6 +1,6 @@
 # AstroVault
 
-A local Linux web application for cataloging astrophotography acquisitions, calibration assets and processed images. Version **0.8.0** includes target/session file browsers, persistent Todo review tasks and a cover slideshow, alongside session statistics, equipment defaults and catalog coverage.
+A local Linux web application for cataloging astrophotography acquisitions, calibration assets and processed images. Version **0.9.0** separates the visual gallery, processed-image catalog and calibration-master library, with image thumbnails, confirmed master/session associations and duplicate review. Earlier archive, Todo, slideshow and statistics features are retained.
 
 Python **3.11 or newer** is required. The launcher installs dependencies into an isolated virtual environment. Original images are indexed in place and never moved, renamed, deleted or written by AstroVault.
 
@@ -17,7 +17,7 @@ bash start.sh
 
 The first launch downloads NumPy, Pillow, Astropy, the XISF decoder (with LZ4/Zstandard support), tifffile and imagecodecs. The launcher also installs new requirements when upgrading an existing environment. If Linux reports missing venv support, run `sudo apt install python3-venv` and retry. No administrator rights are used by the launcher itself. Later launches reuse the environment.
 
-Open **http://127.0.0.1:8787** in a browser on that computer. In **Settings & import**, register an image directory, then select **Scan archive**. Create optical trains and assign them to selected frames in **Image catalog**. Source paths are paths on the server, not browser upload paths.
+Open **http://127.0.0.1:8787** in a browser on that computer. In **Settings & import**, register an image directory, then select **Scan archive**. Create optical trains, assign them to processed/master images in **Image catalog**, and assign raw-light sessions in **Sessions & campaigns**. Source paths are paths on the server, not browser upload paths.
 
 The default listen address is `127.0.0.1`. To open the UI from another computer on your trusted LAN:
 
@@ -143,7 +143,7 @@ Version 0.4.0 only read a narrow set of header names; its overview also omitted 
 1. Upgrade and run **Scan archive** once to refresh the old metadata cache.
 2. If values remain absent, place an existing N.I.N.A. image-history CSV or per-image Session Metadata export under a registered archive root. CSV files are considered automatically; JSON auto-discovery recognizes filenames containing `ImageMetaData` or `ImageHistory` (case-insensitive).
 3. Alternatively register a CSV/JSON file explicitly under **Settings & import → Quality metadata exports**, then scan. Paths refer to the Linux server. The plugin's per-image JSON format is a top-level list of records, distinct from AstroVault's adjacent image-specific metadata sidecars.
-4. Review the scan's quality report (matched/unmatched/ambiguous rows, conflicts) and **Image catalog → Details → Quality measurements** for the exact source/key/unit of each value.
+4. Review the scan's quality report (matched/unmatched/ambiguous rows, conflicts) and **Image gallery → preview → Metadata & relationships → Quality measurements** for the exact source/key/unit of each value.
 
 Exports must identify images using `Filename`, `FilePath`, `ImageFilename`, `ImagePath` or `File`, and contain recognized metric columns. N.I.N.A. image-history `Filename`, `HFR`, `Stars`, `FWHM`, `HFR Unit` and `FWHM Unit`, and plugin `FilePath`, `DetectedStars`, `FWHM`, `Eccentricity` and guiding fields are recognized when present. Older exports may omit FWHM or eccentricity entirely.
 
@@ -208,13 +208,13 @@ node --check astrovault/static/dashboard.js
 node tests/test_monthly.cjs
 ```
 
-The 108-test Python suite covers scoped file trees, task lifecycle/quality thresholds/hash verification, archive HTTP routes, catalog matching/pagination/number ranges, detected equipment, persistent defaults and HTTP validation, plus catalog matching/pagination/number ranges, detected equipment, persistent defaults and HTTP validation, plus master classification/overrides, cross-night master reuse, upgrade preservation, configurable binding and hostname/origin guards, as well as monthly integration/target-cell conservation, UTC/year boundaries, unknown exposures and undated frames, raw-only inclusion, leap day, empty calendars, 100-megapixel previews across four formats, compressed TIFF temporary maps, TIFF color/orientation handling, preview memory guards, XISF checksums, extended headers/properties, per-image CSV/JSON imports, metadata cache refresh, unit separation, ambiguous/conflicting joins, stale-export removal, quality-import HTTP behavior, saved cover persistence/fallback/reset/validation, the cover API, processed-target matching, cover exclusion rules and exposure accounting, campaign graph membership, multi-image indexing, legacy-database migration, monotonic progress, cached previews, compressed XISF codec roundtrips, HTTP thumbnail responses, import idempotence/source preservation, observing nights/DST, multi-night campaigns, exposure accounting, missing metadata, calibration conflicts and uncertainty, missing/offline files, sidecars, equipment persistence, corrupt inputs, provenance cycles, XISF metadata and local HTTP guards. The JavaScript checks cover the monthly matrix, labels, selection/filtering, escaping and unknown-exposure states, stable session identities, add/remove and campaign deduplication, filter independence and reconciliation, missing values, raw-frame selection, timelines, distributions, sampling, exposure coverage and text escaping. Node is needed only for JavaScript checks, not to run AstroVault.
+The 114-test Python suite covers import/source preservation, metadata/quality provenance, units, sessions, exposure accounting, previews, target covers, file scoping, Todo reviews, equipment defaults, catalog coverage, strict asset-page eligibility, confirmed calibration ancestry, duplicate-verification invalidation and HTTP behavior. JavaScript checks cover charts, session sets, monthly summaries, target intervals, slideshow metadata and asset filters. Node is needed only for these checks, not to run AstroVault.
 
 See `docs/architecture.md` for the domain model and development roadmap.
 
 ### Stacked calibration library
 
-Calibration library opens with **Stacked masters** selected. The stage selector can show **All calibration assets**, RAW or PROCESSED. All original frames are still indexed. Masters can be anywhere beneath a registered root, including near lights under one night's folder; there is no requirement to duplicate them in each night of a campaign.
+Calibration library shows only **MASTER** DARK, FLAT, BIAS and DARKFLAT records. Type filters are calibration-only; raw frames, light stacks and final processed outputs cannot be selected on this page. All original frames are still indexed. Masters can be anywhere beneath a registered root, including near lights under one night's folder; there is no requirement to duplicate them in each night of a campaign.
 
 Explicit `AVSTAGE` overrides stage inference. `IMAGETYP`/`FRAME` containing MASTER identifies an explicit master. Otherwise calibration frames can be inferred as masters from `NCOMBINE`, `NSTACK` or `STACKCNT` (integer input count ≥2), a filename such as `masterFlat`, `dark_master`, `stacked_bias`, `integrated_flat` or `masterDarkFlat`, or an immediate folder named `master`, `masters`, `masterframes`, `mastercalibration` or `stackedcalibration`. Generic Darks/Flats/Bias folders alone do not imply a stack. Known LIGHT headers are never promoted by a calibration filename. A filename conflicting with a known calibration type leaves the stage unchanged. An unknown type can be inferred from a recognized master filename.
 
@@ -238,7 +238,7 @@ Open **Optical trains** to review equipment combinations detected in dated raw-l
 
 Detection reads the normalized telescope/camera/filter fields and these optional header or sidecar keys (case-insensitive): `MOUNT`, `MOUNTNAME`, `MOUNT_NAME`; `FILTERWHEEL`, `FILTER_WHEEL`, `FWHEEL`, `FWNAME`; `GUIDESCOPE`, `GUIDE_SCOPE`, `GUIDETEL`; `GUIDECAM`, `GUIDECAMERA`, `GUIDE_CAMERA`; `FOCUSER`, `FOCUSERNAME`, `FOCNAME`; `ROTATOR`, `ROTATORNAME`, `ROTNAME`. Missing components stay unknown. Filters are combined across a configuration's sessions rather than splitting trains per filter. It does not infer unreported equipment from filenames, focal length or mount behavior.
 
-Enable **Use as default** when saving a suggestion, or choose an existing compatible train in that suggestion's **Default optical train** selector and save the default. Defaults assign matching **unassigned RAW LIGHT** records immediately and at the end of subsequent scans. Master, calibration and processed records remain available for explicit train assignment. Existing nonempty assignments are never replaced. Removing a default stops future automatic assignments and retains existing assignments. Changing a default also retains already assigned frames; change those explicitly in Image catalog when needed.
+Enable **Use as default** when saving a suggestion, or choose an existing compatible train in that suggestion's **Default optical train** selector and save the default. Defaults assign matching **unassigned RAW LIGHT** records immediately and at the end of subsequent scans. Master, calibration and processed records remain available for explicit train assignment. Existing nonempty assignments are never replaced. Removing a default stops future automatic assignments and retains existing assignments. Changing a default also retains already assigned frames; change raw-light assignments in Sessions & campaigns and processed/master assignments in their image inventories when needed.
 
 Matching uses the exact reported equipment combination, including which components are missing. Additional reported equipment produces a different configuration. A signature does not contain filter selection, target or date. Thus two real setups with identical reported fields cannot be distinguished automatically: use separate profiles and manual assignment if geometry or unreported components differ. A default conflicting with a reported component is rejected.
 
@@ -291,3 +291,18 @@ The overlay can occupy any of the four corners and always includes target name, 
 Upgrade from v0.7.0 by restarting the app and refreshing the browser. No metadata rescan is required for these features. Existing catalog records, train defaults, cover choices and relationships are retained.
 
 Additional JavaScript check: `node tests/test_archive_model.cjs` verifies slideshow source selection, missing metadata and session references.
+
+
+### Separate image workspaces (v0.9.0)
+
+* **Image gallery** is the visual archive browser. It retains individual acquisition previews and broad type/stage filters, including raw frames.
+* **Image catalog** is the inventory of stacked and processed outputs. It includes only MASTER or PROCESSED records in XISF, PNG, JPG, JPEG, TIF/TIFF formats (TIFF is the combined display filter). No RAW record is included, including raster previews explicitly marked RAW. Processed/stacked records may retain `IMAGETYP=LIGHT`; stage, rather than the LIGHT keyword alone, distinguishes them from raw acquisitions. Processed FITS files remain accessible through the gallery and registered-file views, but are excluded from this requested format list. Every row includes an actual preview thumbnail, metadata and equipment assignment; paging is 50 records at a time.
+* **Calibration library** is the inventory of stacked calibration masters only, in every supported source format, including FITS. The available types are DARK, FLAT, BIAS and DARKFLAT. It has no raw/processed stage selector and cannot include LIGHT stacks or final images. Filter by type, camera, confirmed session association and duplicate status, then open **Sessions / duplicates** for details.
+
+Calibration usage follows recorded calibration/processing ancestry from each session's raw lights. It is not inferred from common dates, filenames, folders or train assignment. A master can have confirmed links to several observing nights. **No confirmed session links** means exactly that, not that the file was never used. The review dialog links directly to the relevant session's folders/files and graphs.
+
+Duplicate candidates reuse the Todo candidate rules, file batches and saved version-scoped comparisons. **Suspected copies** means matching recorded settings and size; **Byte-identical copies** means the full physical files were confirmed with SHA-256. **Compared: different bytes** is not a claim of different pixel content. Comparing hashes from this page updates the same review evidence used by Todo. Source files are never removed automatically. Missing or failed records remain visible as catalog history but cannot be selected for bulk train assignment.
+
+Raw-light train assignment is available beside the session selector in **Sessions & campaigns**. The chosen train is applied to that selected session's light records; image/master assignments remain available in the processed and calibration inventories. This preserves acquisition-equipment editing without reintroducing raw frames into Image catalog.
+
+Upgrade from v0.8.0 with `git pull --ff-only`, restart AstroVault and refresh the browser. These are view/provenance changes, so no metadata rescan is needed. Existing master classification still depends on the imported metadata or explicit sidecars. Additional frontend validation: `node tests/test_asset_model.cjs`.

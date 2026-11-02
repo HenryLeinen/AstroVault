@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 from .archive import session_ref
+from .duplicates import candidate_groups
 
 DEFAULTS={'eccentricity_max':0.75,'stars_min':20,'fwhm_max':6.0,'fwhm_unit':'px','bad_fraction':0.5,'minimum_bad_frames':3}
 TYPES={'stack','quality','duplicates','cover','other'}
@@ -63,26 +64,11 @@ def generated(snapshot,settings):
     for target in snapshot['targets']:
         if target['cover_id'] is None:
             add('cover','Import / assign a processed cover',target=target['name'],frame_ids=[],detail='No available processed cover is associated with this target. Register the output folder, scan it and check OBJECT metadata or the target association.')
-    groups={}
-    for f in valid.values():
-        if f['kind'] not in {'DARK','FLAT','BIAS','DARKFLAT'} or not f.get('camera') or not f.get('size'):continue
-        if f['stage']!='MASTER' and not f.get('observed'):continue
-        fields=['kind','stage','camera','filter','exposure','gain','offset','binx','biny','width','height','temperature','readmode','size']
-        signature=tuple(f.get(k) for k in fields)+(f.get('observed') if f['stage']!='MASTER' else None,)
-        groups.setdefault(signature,[]).append(f)
-    for group in groups.values():
-        # Different image members of one XISF are not duplicate physical files.
-        paths={}
-        for f in sorted(group,key=lambda f:f['id']):paths.setdefault(f['path'],f)
-        values=list(paths.values())
-        if len(values)<2:continue
-        for start in range(0,len(values),32):
-            members=values[start:start+32]
-            if len(members)<2:continue
-            ids=[f['id'] for f in members]
-            add('duplicates','Review possible duplicate calibration files',frame_ids=ids,
-                fingerprint=[(f['id'],f['size'],f['mtime']) for f in members],
-                detail=f"{members[0]['kind']} · {members[0]['stage']} · {len(members)} distinct files have matching recorded settings and file size. This is a candidate group, not proof of identical pixels. Compare full-file hashes to confirm byte-identical copies.")
+    for members in candidate_groups(valid.values()):
+        ids=[f['id'] for f in members]
+        add('duplicates','Review possible duplicate calibration files',frame_ids=ids,
+            fingerprint=[(f['id'],f['size'],f['mtime']) for f in members],
+            detail=f"{members[0]['kind']} · {members[0]['stage']} · {len(members)} distinct files have matching recorded settings and file size. This is a candidate group, not proof of identical pixels. Compare full-file hashes to confirm byte-identical copies.")
     return tasks
 
 def fingerprint(task):

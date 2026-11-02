@@ -227,6 +227,10 @@ class Catalog:
         with self.connect() as c:
             cursor = c.execute('INSERT INTO trains(name,components) VALUES(?,?)', (str(data['name']).strip(),json.dumps({k:str(data.get(k,'')) for k in keys})))
             return cursor.lastrowid
+    def asset_library(self):
+        from .assets import library
+        with self.connect() as c:saved=[dict(r) for r in c.execute('SELECT key,task FROM todo_state')]
+        return library(self.snapshot(),saved)
     def todo_settings(self):
         from .tasks import DEFAULTS
         with self.connect() as c:row=c.execute('SELECT value FROM todo_preferences WHERE id=1').fetchone()
