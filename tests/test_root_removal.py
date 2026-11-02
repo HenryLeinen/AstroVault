@@ -70,6 +70,31 @@ class RootRemovalTests(unittest.TestCase):
             with self.assertRaises(ValueError): self.cat.unregister_roots(**kwargs)
         self.assertEqual(len(self.cat.roots()), 2)
 
+    def test_bulk_registration_is_atomic_and_restores_metadata(self):
+        original = {f['id'] for f in self.cat.frames()}
+        self.cat.unregister_roots(all_roots=True)
+        for paths in [[], [str(self.a),str(self.root/'missing')], [str(self.a),None], 'invalid']:
+            with self.assertRaises(ValueError): self.cat.add_roots(paths)
+            self.assertEqual(self.cat.roots(), [])
+            self.assertEqual(self.cat.frames(), [])
+        result = self.cat.add_roots([str(self.a),str(self.a/'.'),str(self.b)])
+        self.assertEqual(result, [str(self.a),str(self.b)])
+        self.assertEqual({f['id'] for f in self.cat.frames()}, original)
+
+    def test_http_bulk_registration(self):
+        self.cat.unregister_roots(all_roots=True)
+        server = ThreadingHTTPServer(('127.0.0.1',0),make_handler(self.cat))
+        thread = threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+        try:
+            for body,status in [({'paths':[str(self.a),str(self.root/'missing')]},400),
+                                ({'paths':[str(self.a)],'path':str(self.b)},400),
+                                ({'paths':[str(self.a),str(self.b)]},200)]:
+                c=HTTPConnection('127.0.0.1',server.server_port)
+                c.request('POST','/api/roots',json.dumps(body),{'Content-Type':'application/json'})
+                r=c.getresponse(); data=json.loads(r.read()); c.close();self.assertEqual(r.status,status,data)
+                self.assertEqual(len(self.cat.roots()),2 if status==200 else 0)
+        finally:server.shutdown();server.server_close();thread.join()
+
     def test_http_unregister_single_and_all(self):
         server = ThreadingHTTPServer(('127.0.0.1',0),make_handler(self.cat))
         thread = threading.Thread(target=server.serve_forever,daemon=True); thread.start()

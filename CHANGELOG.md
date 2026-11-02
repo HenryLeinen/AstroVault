@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.3
+
+- Add multi-folder selection, cross-location selection review, select-displayed and bulk registration to the archive chooser.
+- Register folder lists atomically with validation, canonical path deduplication and metadata restoration.
+
 ## 0.9.2
 
 - Add a server-side archive folder chooser with path navigation, mount shortcuts, search and pagination.

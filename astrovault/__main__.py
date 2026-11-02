@@ -121,7 +121,12 @@ def make_handler(catalog, allowed_hosts=()):
                     with lock:
                         if state['running']:
                             return self.respond(409,{'error':'Wait for the current scan before changing archive folders'})
-                        value=catalog.add_root(data['path']) if path=='/api/roots' else catalog.unregister_roots(data.get('path'), data.get('all',False))
+                        if path=='/api/roots':
+                            if 'paths' in data and 'path' in data:
+                                raise ValueError('Choose a single path or a folder list')
+                            value=catalog.add_roots(data['paths']) if 'paths' in data else catalog.add_root(data['path'])
+                        else:
+                            value=catalog.unregister_roots(data.get('path'), data.get('all',False))
                 elif path=='/api/settings':
                     with lock:
                         if state['running']:

@@ -115,14 +115,27 @@ class Catalog:
                 c.execute('UPDATE frames SET mtime=-1')
         return s
     def add_root(self, path):
-        p = Path(path).expanduser().resolve()
-        if not p.is_dir():
-            raise ValueError('Root must be an existing directory on the Linux server')
+        return self.add_roots([os.fspath(path) if isinstance(path,os.PathLike) else path])[0]
+    def add_roots(self, paths):
+        """Validate the entire selection before registering any folder."""
+        if not isinstance(paths,list) or not 1 <= len(paths) <= 1000:
+            raise ValueError('Choose between 1 and 1000 folders')
+        selected = []
+        for path in paths:
+            if not isinstance(path,str) or not path.strip():
+                raise ValueError('Folder paths must be nonempty strings')
+            p = Path(path).expanduser().resolve()
+            if not p.is_dir():
+                raise ValueError('Root must be an existing directory on the Linux server: '+str(p))
+            if p not in selected:
+                selected.append(p)
         with self.connect() as c:
-            c.execute('INSERT OR IGNORE INTO roots VALUES(?)', (str(p),))
-            restored = [(r['id'],) for r in c.execute('SELECT id,path FROM frames WHERE unregistered=1') if Path(r['path']).is_relative_to(p)]
+            c.execute('BEGIN IMMEDIATE')
+            c.executemany('INSERT OR IGNORE INTO roots VALUES(?)', [(str(p),) for p in selected])
+            restored = [(r['id'],) for r in c.execute('SELECT id,path FROM frames WHERE unregistered=1')
+                        if any(Path(r['path']).is_relative_to(p) for p in selected)]
             c.executemany('UPDATE frames SET unregistered=0 WHERE id=?', restored)
-        return str(p)
+        return [str(p) for p in selected]
     def unregister_roots(self, path=None, all_roots=False):
         """Detach archive roots without deleting files or saved catalog metadata."""
         if type(all_roots) is not bool or (all_roots and path is not None) or (not all_roots and not isinstance(path, str)):

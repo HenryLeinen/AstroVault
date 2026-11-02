@@ -314,3 +314,7 @@ In **Settings & import → Archive folders**, select **Unregister folder** besid
 ### Browse for archive folders (v0.9.2)
 
 Select **Browse…** beside the archive path in **Settings & import**. The folder dialog browses directories on the AstroVault server, including hidden folders, with Home/filesystem/mount shortcuts, parent navigation, an editable path and a subfolder filter. Listings paginate by 100 folders. Choose **Select this folder**, then **Register folder**. No files are uploaded. Server filesystem permissions apply; when using another computer or tablet, this selects server folders rather than folders on that client.
+
+### Register multiple folders (v0.9.3)
+
+In **Settings & import → Browse…**, check the folders you want to add. **Select displayed folders** checks the current page; **Add current folder to selection** also lets you choose the directory currently open. The selection remains while navigating, filtering and paging, so you can include folders from different locations. Review the selected paths, remove individual entries or clear the selection, then choose **Register selected folders**. Registration validates the complete selection before saving anything; an invalid or unavailable folder leaves all registrations unchanged and keeps the dialog open for correction. Choose **Scan archive** afterward. Manual single-path registration is still available.
