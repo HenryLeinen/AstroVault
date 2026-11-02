@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.1
+
+- Add individual and all-folder unregister controls to Settings & import.
+- Hide detached images from archive views and statistics while retaining files, frame identities, assignments and provenance for re-registration.
+- Preserve overlapping-root coverage and block folder changes during scans.
+
 ## 0.9.0
 
 - Restrict Calibration library to stacked DARK, FLAT, BIAS and DARKFLAT masters, with confirmed session usage and duplicate-status filters.

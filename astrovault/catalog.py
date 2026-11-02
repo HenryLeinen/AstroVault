@@ -36,6 +36,8 @@ class Catalog:
               relation TEXT CHECK(relation IN ('calibration','derived_from')), PRIMARY KEY(child_id,parent_id,relation),
               CHECK(child_id!=parent_id));
             ''')
+            if 'unregistered' not in {r[1] for r in c.execute('PRAGMA table_info(frames)')}:
+                c.execute('ALTER TABLE frames ADD COLUMN unregistered INTEGER NOT NULL DEFAULT 0')
             c.execute('INSERT OR IGNORE INTO settings VALUES(1,?)', (json.dumps(DEFAULTS),))
             self._migrate_images(c)
             c.execute("CREATE TABLE IF NOT EXISTS target_covers(target TEXT PRIMARY KEY, frame_id INTEGER NOT NULL REFERENCES frames(id))")
@@ -118,7 +120,27 @@ class Catalog:
             raise ValueError('Root must be an existing directory on the Linux server')
         with self.connect() as c:
             c.execute('INSERT OR IGNORE INTO roots VALUES(?)', (str(p),))
+            restored = [(r['id'],) for r in c.execute('SELECT id,path FROM frames WHERE unregistered=1') if Path(r['path']).is_relative_to(p)]
+            c.executemany('UPDATE frames SET unregistered=0 WHERE id=?', restored)
         return str(p)
+    def unregister_roots(self, path=None, all_roots=False):
+        """Detach archive roots without deleting files or saved catalog metadata."""
+        if type(all_roots) is not bool or (all_roots and path is not None) or (not all_roots and not isinstance(path, str)):
+            raise ValueError('Choose one folder or all folders')
+        with self.connect() as c:
+            # Serialize registration changes and catalog visibility in one transaction.
+            c.execute('BEGIN IMMEDIATE')
+            roots = [r[0] for r in c.execute('SELECT path FROM roots')]
+            selected = roots if all_roots else [str(Path(path).expanduser().resolve())]
+            if not all_roots and selected[0] not in roots:
+                raise ValueError('Folder is not registered')
+            remaining = [Path(r) for r in roots if r not in selected]
+            hidden = [(r['id'],) for r in c.execute('SELECT id,path FROM frames WHERE unregistered=0')
+                      if (all_roots or any(Path(r['path']).is_relative_to(Path(root)) for root in selected))
+                      and not any(Path(r['path']).is_relative_to(root) for root in remaining)]
+            c.executemany('UPDATE frames SET unregistered=1 WHERE id=?', hidden)
+            c.executemany('DELETE FROM roots WHERE path=?', [(r,) for r in selected])
+        return {'unregistered_folders': len(selected), 'hidden_images': len(hidden)}
     def roots(self):
         with self.connect() as c:
             return [r[0] for r in c.execute('SELECT path FROM roots ORDER BY path')]
@@ -216,7 +238,7 @@ class Catalog:
         return result
     def frames(self):
         with self.connect() as c:
-            return [dict(r)|{key:json.loads(r[key] or '{}') for key in ('metric_meta','calibration_meta')} for r in c.execute('SELECT frames.*, trains.name AS train_name FROM frames LEFT JOIN trains ON trains.id=frames.train_id ORDER BY observed DESC,path,image_index')]
+            return [dict(r)|{key:json.loads(r[key] or '{}') for key in ('metric_meta','calibration_meta')} for r in c.execute('SELECT frames.*, trains.name AS train_name FROM frames LEFT JOIN trains ON trains.id=frames.train_id WHERE frames.unregistered=0 ORDER BY observed DESC,path,image_index')]
     def trains(self):
         with self.connect() as c:
             return [dict(r) | {'components':json.loads(r['components'])} for r in c.execute('SELECT * FROM trains')]
@@ -310,7 +332,7 @@ class Catalog:
             c.executemany('UPDATE frames SET train_id=? WHERE id=?', [(train_id,int(i)) for i in ids])
     def links(self):
         with self.connect() as c:
-            return [dict(r) for r in c.execute('SELECT * FROM links')]
+            return [dict(r) for r in c.execute('SELECT links.* FROM links JOIN frames child ON child.id=links.child_id JOIN frames parent ON parent.id=links.parent_id WHERE child.unregistered=0 AND parent.unregistered=0')]
     def link(self,child,parent,relation):
         if relation not in {'calibration','derived_from'} or child==parent:
             raise ValueError('Invalid relationship')

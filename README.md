@@ -306,3 +306,7 @@ Duplicate candidates reuse the Todo candidate rules, file batches and saved vers
 Raw-light train assignment is available beside the session selector in **Sessions & campaigns**. The chosen train is applied to that selected session's light records; image/master assignments remain available in the processed and calibration inventories. This preserves acquisition-equipment editing without reintroducing raw frames into Image catalog.
 
 Upgrade from v0.8.0 with `git pull --ff-only`, restart AstroVault and refresh the browser. These are view/provenance changes, so no metadata rescan is needed. Existing master classification still depends on the imported metadata or explicit sidecars. Additional frontend validation: `node tests/test_asset_model.cjs`.
+
+### Unregister archive folders (v0.9.1)
+
+In **Settings & import → Archive folders**, select **Unregister folder** beside a path, or **Unregister all folders**. Unregistered images immediately leave browsing, sessions and statistics and are no longer scanned. Source files and database metadata (IDs, train assignments, cover preferences and relationships) are retained. Register the same folder again to restore its entries without rescanning; scan afterward to detect filesystem changes. Files covered by another registered parent/child folder remain visible. Offline folders can also be unregistered. Folder changes are blocked while a scan is running. This is a reversible removal of registrations, not a permanent catalog purge.

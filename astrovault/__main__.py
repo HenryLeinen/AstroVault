@@ -113,7 +113,11 @@ def make_handler(catalog, allowed_hosts=()):
                 if not isinstance(data,dict):
                     raise ValueError('Expected JSON object')
                 path=urlparse(self.path).path
-                if path=='/api/roots': value=catalog.add_root(data['path'])
+                if path in {'/api/roots','/api/unregister-roots'}:
+                    with lock:
+                        if state['running']:
+                            return self.respond(409,{'error':'Wait for the current scan before changing archive folders'})
+                        value=catalog.add_root(data['path']) if path=='/api/roots' else catalog.unregister_roots(data.get('path'), data.get('all',False))
                 elif path=='/api/settings':
                     with lock:
                         if state['running']:
