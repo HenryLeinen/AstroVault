@@ -310,3 +310,7 @@ Upgrade from v0.8.0 with `git pull --ff-only`, restart AstroVault and refresh th
 ### Unregister archive folders (v0.9.1)
 
 In **Settings & import → Archive folders**, select **Unregister folder** beside a path, or **Unregister all folders**. Unregistered images immediately leave browsing, sessions and statistics and are no longer scanned. Source files and database metadata (IDs, train assignments, cover preferences and relationships) are retained. Register the same folder again to restore its entries without rescanning; scan afterward to detect filesystem changes. Files covered by another registered parent/child folder remain visible. Offline folders can also be unregistered. Folder changes are blocked while a scan is running. This is a reversible removal of registrations, not a permanent catalog purge.
+
+### Browse for archive folders (v0.9.2)
+
+Select **Browse…** beside the archive path in **Settings & import**. The folder dialog browses directories on the AstroVault server, including hidden folders, with Home/filesystem/mount shortcuts, parent navigation, an editable path and a subfolder filter. Listings paginate by 100 folders. Choose **Select this folder**, then **Register folder**. No files are uploaded. Server filesystem permissions apply; when using another computer or tablet, this selects server folders rather than folders on that client.

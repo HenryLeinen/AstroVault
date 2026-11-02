@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.2
+
+- Add a server-side archive folder chooser with path navigation, mount shortcuts, search and pagination.
+- Select folders into the registration form without uploads or filesystem changes.
+
 ## 0.9.1
 
 - Add individual and all-folder unregister controls to Settings & import.

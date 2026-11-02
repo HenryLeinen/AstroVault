@@ -1,3 +1,4 @@
+from .folders import browse as browse_folders
 import argparse
 import json
 import os
@@ -52,6 +53,9 @@ def make_handler(catalog, allowed_hosts=()):
                 return self.respond(403,{'error':'Host is not allowed'})
             url=urlparse(self.path)
             try:
+                if url.path=='/api/folders':
+                    query=parse_qs(url.query)
+                    return self.respond(200,browse_folders(query.get('path',[None])[0],query.get('q',[''])[0],int(query.get('page',['0'])[0])))
                 if url.path=='/api/catalog':
                     return self.respond(200,catalog.snapshot())
                 if url.path=='/api/assets':
@@ -94,7 +98,7 @@ def make_handler(catalog, allowed_hosts=()):
                 name=assets[url.path]
                 mime={'html':'text/html','js':'text/javascript','css':'text/css'}[name.split('.')[-1]]
                 self.respond(200,(STATIC/name).read_bytes(),mime)
-            except (ValueError,KeyError) as e:
+            except (ValueError,KeyError,OSError) as e:
                 self.respond(400,{'error':str(e)})
         def do_POST(self):
             if not self.allowed_host():
