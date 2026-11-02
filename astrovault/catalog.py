@@ -1,0 +1,470 @@
+import json
+import os
+import time
+import sqlite3
+import statistics
+import uuid
+from datetime import date
+from pathlib import Path
+from .metadata import SUPPORTED, metadata_records
+from .targets import processed_target, processed_order
+from .quality import METRICS, METADATA_REVISION, enrich
+from .monthly import aggregate as monthly_summary
+from .equipment import detected, signature
+
+DEFAULTS = {'timezone':'Europe/Berlin', 'night_boundary_hour':12, 'campaign_gap_days':1,
+            'temperature_tolerance':2.0, 'calibration_age_days':90}
+FIELDS = 'path image_index image_name kind stage target observed night exposure camera telescope filter gain offset binx biny width height temperature readmode hfr fwhm eccentricity stars guiding_rms metric_meta calibration_meta train_id raw'.split()
+
+class Catalog:
+    def __init__(self, db):
+        self.db = str(db)
+        Path(db).parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as c:
+            c.executescript('''
+            CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS roots(path TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS trains(id INTEGER PRIMARY KEY, name TEXT NOT NULL, components TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS frames(id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL,
+              kind TEXT, stage TEXT, target TEXT, observed TEXT, night TEXT, exposure REAL, camera TEXT,
+              telescope TEXT, filter TEXT, gain REAL, offset REAL, binx REAL, biny REAL, width REAL, height REAL,
+              temperature REAL, readmode TEXT, hfr REAL, fwhm REAL, eccentricity REAL, stars REAL, guiding_rms REAL,
+              train_id INTEGER REFERENCES trains(id), raw TEXT, mtime INTEGER, size INTEGER, present INTEGER DEFAULT 1,
+              scan_error TEXT);
+            CREATE INDEX IF NOT EXISTS frames_target_night ON frames(target,night);
+            CREATE TABLE IF NOT EXISTS links(child_id INTEGER REFERENCES frames(id), parent_id INTEGER REFERENCES frames(id),
+              relation TEXT CHECK(relation IN ('calibration','derived_from')), PRIMARY KEY(child_id,parent_id,relation),
+              CHECK(child_id!=parent_id));
+            ''')
+            c.execute('INSERT OR IGNORE INTO settings VALUES(1,?)', (json.dumps(DEFAULTS),))
+            self._migrate_images(c)
+            c.execute("CREATE TABLE IF NOT EXISTS target_covers(target TEXT PRIMARY KEY, frame_id INTEGER NOT NULL REFERENCES frames(id))")
+            if 'metric_meta' not in {r[1] for r in c.execute('PRAGMA table_info(frames)')}:
+                c.execute("ALTER TABLE frames ADD COLUMN metric_meta TEXT NOT NULL DEFAULT '{}'")
+            if 'calibration_meta' not in {r[1] for r in c.execute('PRAGMA table_info(frames)')}:
+                c.execute("ALTER TABLE frames ADD COLUMN calibration_meta TEXT NOT NULL DEFAULT '{}'")
+            c.execute('CREATE TABLE IF NOT EXISTS catalog_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
+            c.execute('CREATE TABLE IF NOT EXISTS quality_exports(path TEXT PRIMARY KEY)')
+            c.execute("CREATE TABLE IF NOT EXISTS todo_state(key TEXT PRIMARY KEY,status TEXT NOT NULL,notes TEXT NOT NULL,task TEXT NOT NULL)")
+            c.execute("CREATE TABLE IF NOT EXISTS todo_preferences(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL)")
+            c.execute('CREATE TABLE IF NOT EXISTS train_defaults(signature TEXT PRIMARY KEY, train_id INTEGER NOT NULL REFERENCES trains(id))')
+            revision=c.execute("SELECT value FROM catalog_meta WHERE key='metadata_revision'").fetchone()
+            if revision is None or revision[0]!=METADATA_REVISION:
+                c.execute('UPDATE frames SET mtime=-1 WHERE present=1')
+                c.execute("INSERT INTO catalog_meta VALUES('metadata_revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(METADATA_REVISION,))
+    def _migrate_images(self, c):
+        if 'image_index' in {r[1] for r in c.execute('PRAGMA table_info(frames)')}:
+            return
+        # Backup before the first upgrade of a populated 0.1 catalog.
+        c.commit()
+        backup = Path(self.db+'.pre-v0.2.sqlite3')
+        if c.execute('SELECT COUNT(*) FROM frames').fetchone()[0] and not backup.exists():
+            with sqlite3.connect(backup) as destination:
+                c.backup(destination)
+        sql = c.execute("SELECT sql FROM sqlite_master WHERE name='frames'").fetchone()[0]
+        sql = sql.replace('CREATE TABLE frames', 'CREATE TABLE frames_new', 1)
+        sql = sql.replace('path TEXT UNIQUE NOT NULL', 'path TEXT NOT NULL, image_index INTEGER NOT NULL DEFAULT 0, image_name TEXT')
+        sql = sql.rsplit(')', 1)[0]+', UNIQUE(path,image_index))'
+        columns = [r[1] for r in c.execute('PRAGMA table_info(frames)')]
+        c.execute('PRAGMA foreign_keys=OFF')
+        try:
+            c.execute('BEGIN IMMEDIATE')
+            c.execute(sql)
+            names=','.join(columns)
+            c.execute('INSERT INTO frames_new('+names+') SELECT '+names+' FROM frames')
+            c.execute('DROP TABLE frames')
+            c.execute('ALTER TABLE frames_new RENAME TO frames')
+            c.execute('CREATE INDEX frames_target_night ON frames(target,night)')
+            c.execute('UPDATE frames SET mtime=-1')
+            if c.execute('PRAGMA foreign_key_check').fetchall():
+                raise ValueError('Database migration found invalid relationships')
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
+        finally:
+            c.execute('PRAGMA foreign_keys=ON')
+
+    def connect(self):
+        c = sqlite3.connect(self.db, timeout=30)
+        c.row_factory = sqlite3.Row
+        c.execute('PRAGMA foreign_keys=ON')
+        c.execute('PRAGMA journal_mode=WAL')
+        return c
+    def settings(self):
+        with self.connect() as c:
+            return json.loads(c.execute('SELECT value FROM settings').fetchone()[0])
+    def configure(self, data):
+        from zoneinfo import ZoneInfo
+        s = self.settings()
+        if set(data) - set(DEFAULTS):
+            raise ValueError('Unknown setting')
+        old_settings = dict(s)
+        s.update(data)
+        ZoneInfo(s['timezone'])
+        for k, low, high in [('night_boundary_hour',0,23),('campaign_gap_days',1,365),('calibration_age_days',1,3650),('temperature_tolerance',0,20)]:
+            if type(s[k]) not in (int,float) or not low <= s[k] <= high:
+                raise ValueError('Invalid setting: '+k)
+        if not isinstance(s['night_boundary_hour'], int) or not isinstance(s['campaign_gap_days'],int):
+            raise ValueError('Night hour and campaign gap must be integers')
+        with self.connect() as c:
+            c.execute('UPDATE settings SET value=?', (json.dumps(s),))
+            if any(s[k] != old_settings[k] for k in ('timezone','night_boundary_hour')):
+                c.execute('UPDATE frames SET mtime=-1')
+        return s
+    def add_root(self, path):
+        p = Path(path).expanduser().resolve()
+        if not p.is_dir():
+            raise ValueError('Root must be an existing directory on the Linux server')
+        with self.connect() as c:
+            c.execute('INSERT OR IGNORE INTO roots VALUES(?)', (str(p),))
+        return str(p)
+    def roots(self):
+        with self.connect() as c:
+            return [r[0] for r in c.execute('SELECT path FROM roots ORDER BY path')]
+    def add_quality_export(self,path):
+        path=Path(path).expanduser().resolve()
+        if not path.is_file() or path.suffix.lower() not in {'.csv','.json'}:raise ValueError('Choose an existing CSV or JSON export on the Linux server')
+        with self.connect() as c:c.execute('INSERT OR IGNORE INTO quality_exports VALUES(?)',(str(path),))
+        return str(path)
+    def quality_exports(self):
+        with self.connect() as c:return [r[0] for r in c.execute('SELECT path FROM quality_exports')]
+    def scan(self, progress=None):
+        settings = self.settings()
+        started = time.monotonic()
+        result = {'indexed':0, 'indexed_records':0, 'unchanged':0, 'errors':[], 'offline_roots':[]}
+        files, online, seen = [], [], set()
+        quality_paths=set(self.quality_exports())
+        processed = 0
+        def emit(phase, current=None):
+            if progress:
+                progress({'phase':phase, 'discovered':len(files), 'total':None if phase=='discovering' else len(files),
+                          'processed':processed, 'indexed':result['indexed'], 'indexed_records':result['indexed_records'],
+                          'unchanged':result['unchanged'], 'error_count':len(result['errors']), 'current':current,
+                          'elapsed_seconds':round(time.monotonic()-started,1)})
+        emit('discovering')
+        for root in self.roots():
+            base = Path(root)
+            if not base.is_dir():
+                result['offline_roots'].append(root)
+                continue
+            online.append(base)
+            def walk_error(error):
+                result['errors'].append({'path':str(error.filename), 'error':str(error)})
+            for directory, _, names in os.walk(base, onerror=walk_error, followlinks=False):
+                for name in names:
+                    p = Path(directory)/name
+                    suffix=p.suffix.lower()
+                    if suffix=='.csv' or (suffix=='.json' and any(part in p.stem.casefold() for part in ('imagemetadata','imagehistory'))):
+                        if p.resolve().is_relative_to(base):quality_paths.add(str(p.resolve()))
+                    if suffix not in SUPPORTED:continue
+                    try:
+                        resolved = str(p.resolve())
+                        if resolved in seen or not Path(resolved).is_relative_to(base):
+                            continue
+                        seen.add(resolved)
+                        files.append(Path(resolved))
+                    except OSError as error:
+                        result['errors'].append({'path':str(p), 'error':str(error)})
+                emit('discovering', directory)
+        emit('indexing')
+        for p in files:
+            resolved = str(p)
+            emit('indexing', resolved)
+            try:
+                stat = p.stat()
+                side = Path(str(p)+'.json')
+                mtime = max(stat.st_mtime_ns, side.stat().st_mtime_ns if side.exists() else 0)
+                with self.connect() as c:
+                    old = c.execute('SELECT * FROM frames WHERE path=? ORDER BY image_index', (resolved,)).fetchall()
+                    current = [r for r in old if r['mtime'] is not None and r['mtime'] >= 0]
+                    unchanged = current and all(r['mtime']==mtime and r['size']==stat.st_size and not r['scan_error'] for r in current)
+                    if unchanged:
+                        c.execute('UPDATE frames SET present=1 WHERE path=? AND mtime=?', (resolved,mtime))
+                        result['unchanged'] += 1
+                    else:
+                        records = metadata_records(p,settings)
+                        previous = {r['image_index']:r for r in old}
+                        # Retain stale image records for provenance, but exclude them from current totals.
+                        c.execute('UPDATE frames SET present=0,mtime=-2 WHERE path=?', (resolved,))
+                        for record in records:
+                            prior = previous.get(record['image_index'])
+                            if prior:
+                                record['train_id'] = prior['train_id']
+                            values = [record[k] for k in FIELDS] + [mtime,stat.st_size]
+                            columns = FIELDS + ['mtime','size']
+                            sql = 'INSERT INTO frames('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+') ON CONFLICT(path,image_index) DO UPDATE SET '+','.join(k+'=excluded.'+k for k in columns if k not in {'path','image_index'})+',present=1,scan_error=NULL'
+                            c.execute(sql, values)
+                        result['indexed'] += 1
+                        result['indexed_records'] += len(records)
+            except Exception as error:
+                result['errors'].append({'path':resolved, 'error':str(error)})
+                with self.connect() as c:
+                    c.execute('UPDATE frames SET scan_error=? WHERE path=?', (str(error),resolved))
+            processed += 1
+            emit('indexing', resolved)
+        emit('checking')
+        with self.connect() as c:
+            for row in c.execute('SELECT id,path FROM frames').fetchall():
+                if any(Path(row['path']).is_relative_to(base) for base in online) and not Path(row['path']).is_file():
+                    c.execute('UPDATE frames SET present=0 WHERE id=?', (row['id'],))
+        emit('quality')
+        result['quality']=enrich(self,quality_paths,progress=lambda path:emit('quality',path))
+        result['errors'].extend(result['quality']['errors'])
+        result['default_train_assignments']=self.apply_train_defaults()
+        emit('complete')
+        return result
+    def frames(self):
+        with self.connect() as c:
+            return [dict(r)|{key:json.loads(r[key] or '{}') for key in ('metric_meta','calibration_meta')} for r in c.execute('SELECT frames.*, trains.name AS train_name FROM frames LEFT JOIN trains ON trains.id=frames.train_id ORDER BY observed DESC,path,image_index')]
+    def trains(self):
+        with self.connect() as c:
+            return [dict(r) | {'components':json.loads(r['components'])} for r in c.execute('SELECT * FROM trains')]
+    def add_train(self,data):
+        if not str(data.get('name','')).strip():
+            raise ValueError('An optical train needs a name')
+        keys = ['telescope','mount','camera','filter_wheel','filters','guide_scope','guide_camera','focuser','rotator','notes']
+        with self.connect() as c:
+            cursor = c.execute('INSERT INTO trains(name,components) VALUES(?,?)', (str(data['name']).strip(),json.dumps({k:str(data.get(k,'')) for k in keys})))
+            return cursor.lastrowid
+    def todo_settings(self):
+        from .tasks import DEFAULTS
+        with self.connect() as c:row=c.execute('SELECT value FROM todo_preferences WHERE id=1').fetchone()
+        return DEFAULTS|(json.loads(row[0]) if row else {})
+    def configure_todos(self,data):
+        from .tasks import validate_settings
+        values=validate_settings(self.todo_settings()|data)
+        with self.connect() as c:c.execute('INSERT INTO todo_preferences VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value',(json.dumps(values),))
+        return values
+    def todos(self):
+        from .tasks import view
+        return view(self)
+    def update_todo(self,data):
+        from .tasks import TYPES,STATES,verify
+        action=data.get('action','update')
+        if action=='create':
+            kind=data.get('type','other');title=str(data.get('title','')).strip()
+            if kind not in TYPES or not title or len(title)>200:raise ValueError('Choose a task type and a title (up to 200 characters)')
+            task={'key':'manual-'+uuid.uuid4().hex,'type':kind,'title':title,'manual':True,'status':'open','frame_ids':[],'detail':'Manually created task.'}
+            if data.get('target'):
+                if not any(t['name']==data['target'] for t in self.snapshot()['targets']):raise ValueError('Unknown task target')
+                task['target']=data['target']
+        else:
+            task=next((t for t in self.todos()['tasks'] if t['key']==data.get('key')),None)
+            if task is None:raise ValueError('Unknown task; refresh the Todo page')
+            task=dict(task)
+        if action=='verify':
+            if task['status']=='resolved':raise ValueError('These candidates are no longer current; refresh the Todo page')
+            task['verification']=verify(self,task)
+        elif action not in {'create','update'}:raise ValueError('Unknown task action')
+        state=data.get('status',task['status']);notes=str(data.get('notes',task.get('notes','')))
+        if state=='resolved' and task['status']=='resolved':state='open' # Still derived as resolved on the next view.
+        if state not in STATES:raise ValueError('Choose open, done or dismissed')
+        if len(notes)>10000:raise ValueError('Task notes exceed 10000 characters')
+        task.update(status=state,notes=notes)
+        with self.connect() as c:c.execute('INSERT INTO todo_state VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET status=excluded.status,notes=excluded.notes,task=excluded.task',(task['key'],state,notes,json.dumps(task)))
+        return task
+    def train_defaults(self):
+        with self.connect() as c:
+            return [dict(r) for r in c.execute('SELECT * FROM train_defaults')]
+    def equipment(self):
+        return detected(self.frames(),self.trains(),self.train_defaults())
+    def apply_train_defaults(self):
+        rules={r['signature']:r['train_id'] for r in self.train_defaults()}
+        if not rules:return 0
+        updates=[]
+        for f in self.frames():
+            if not f['present'] or f['scan_error'] or f['kind']!='LIGHT' or f['stage']!='RAW' or f['train_id'] is not None:continue
+            key=signature(f)
+            if key in rules:updates.append((rules[key],f['id']))
+        with self.connect() as c:
+            c.executemany('UPDATE frames SET train_id=? WHERE id=? AND train_id IS NULL',updates)
+        return len(updates)
+    def set_train_default(self,data):
+        key=data.get('signature')
+        suggestion=next((g for g in self.equipment()['suggestions'] if g['signature']==key),None)
+        if suggestion is None:raise ValueError('Unknown detected session configuration')
+        train_id=data.get('train_id')
+        with self.connect() as c:
+            if train_id is None:
+                c.execute('DELETE FROM train_defaults WHERE signature=?',(key,))
+                return {'train_id':None,'assigned':0}
+            if type(train_id) is not int:raise ValueError('Choose an optical train')
+            train=c.execute('SELECT components FROM trains WHERE id=?',(train_id,)).fetchone()
+            if train is None:raise ValueError('Unknown optical train')
+            chosen=json.loads(train['components'])
+            conflicts=[k for k,v in suggestion['components'].items() if v and chosen.get(k)!=v]
+            if conflicts:raise ValueError('Optical train conflicts with detected '+', '.join(conflicts))
+            c.execute('INSERT INTO train_defaults VALUES(?,?) ON CONFLICT(signature) DO UPDATE SET train_id=excluded.train_id',(key,train_id))
+        return {'train_id':train_id,'assigned':self.apply_train_defaults()}
+    def assign(self,ids,train_id):
+        if not isinstance(ids,list) or not ids or len(ids)>10000:
+            raise ValueError('Select between 1 and 10000 frames')
+        with self.connect() as c:
+            if train_id is not None and not c.execute('SELECT id FROM trains WHERE id=?',(train_id,)).fetchone():
+                raise ValueError('Unknown optical train')
+            c.executemany('UPDATE frames SET train_id=? WHERE id=?', [(train_id,int(i)) for i in ids])
+    def links(self):
+        with self.connect() as c:
+            return [dict(r) for r in c.execute('SELECT * FROM links')]
+    def link(self,child,parent,relation):
+        if relation not in {'calibration','derived_from'} or child==parent:
+            raise ValueError('Invalid relationship')
+        with self.connect() as c:
+            rows = c.execute('SELECT id,kind FROM frames WHERE id IN (?,?)',(child,parent)).fetchall()
+            if len(rows)!=2:
+                raise ValueError('Unknown frame')
+            if relation=='calibration' and next(r['kind'] for r in rows if r['id']==parent) not in {'FLAT','DARK','BIAS','DARKFLAT'}:
+                raise ValueError('Calibration parent must be a calibration frame')
+            # Directed graph must remain acyclic across both relationship types.
+            reachable = c.execute('WITH RECURSIVE parents(id) AS (SELECT parent_id FROM links WHERE child_id=? UNION SELECT l.parent_id FROM links l JOIN parents p ON l.child_id=p.id) SELECT id FROM parents',(parent,)).fetchall()
+            if child in [r[0] for r in reachable]:
+                raise ValueError('Relationship would create a cycle')
+            c.execute('INSERT OR IGNORE INTO links VALUES(?,?,?)',(child,parent,relation))
+    def candidates(self,frame_id):
+        rows = self.frames()
+        light = next((r for r in rows if r['id']==frame_id),None)
+        if not light:
+            raise ValueError('Unknown frame')
+        if light['kind']!='LIGHT' or light['stage']!='RAW':
+            return []
+        s = self.settings()
+        results = []
+        for r in rows:
+            if r['kind'] not in {'FLAT','DARK','BIAS'} or not r['present'] or r['scan_error']:
+                continue
+            reasons, missing, conflicts = [],[],[]
+            if r.get('calibration_meta',{}).get('inferred'):
+                missing.append('inferred master classification (manual review)')
+            def match(key,tolerance=0):
+                a,b=light[key],r[key]
+                if a is None or b is None or a=='' or b=='':
+                    missing.append(key)
+                elif (abs(a-b)<=tolerance if isinstance(a,(int,float)) and isinstance(b,(int,float)) else a==b):
+                    reasons.append(key)
+                else:
+                    conflicts.append(key)
+            for key in ['camera','gain','offset','binx','biny','width','height','readmode']:
+                match(key)
+            if r['kind']=='DARK':
+                match('exposure',0.001)
+                match('temperature',s['temperature_tolerance'])
+            if r['kind']=='FLAT':
+                match('filter')
+                match('train_id')
+                # Even an identical named train cannot prove unchanged dust or rotation.
+                missing.append('unchanged dust pattern / camera rotation (manual review)')
+            if r['night'] and light['night']:
+                age = abs((date.fromisoformat(r['night'])-date.fromisoformat(light['night'])).days)
+                if age>s['calibration_age_days']:
+                    conflicts.append('age')
+            else:
+                missing.append('date')
+            if conflicts:
+                continue
+            results.append({'id':r['id'],'path':r['path'],'kind':r['kind'],'stage':r['stage'],
+                            'matched':reasons,'unknown':missing,'status':'review' if missing else 'compatible metadata'})
+        return sorted(results,key=lambda r:(r['stage']!='MASTER',len(r['unknown'])))
+    def set_target_cover(self, target, frame_id):
+        if not isinstance(target,str) or not target:
+            raise ValueError('A target name is required')
+        item = next((t for t in self.snapshot()['targets'] if t['name']==target),None)
+        if item is None:
+            raise ValueError('Unknown target')
+        if frame_id is not None and (type(frame_id) is not int or frame_id not in item['processed_ids']):
+            raise ValueError('Choose an available processed image associated with this target')
+        with self.connect() as c:
+            if frame_id is None:
+                c.execute('DELETE FROM target_covers WHERE target=?',(target,))
+            else:
+                c.execute('INSERT INTO target_covers VALUES(?,?) ON CONFLICT(target) DO UPDATE SET frame_id=excluded.frame_id',(target,frame_id))
+        return {'target':target,'preferred_cover_id':frame_id}
+
+    def snapshot(self):
+        rows=self.frames()
+        valid=[r for r in rows if r['present'] and not r['scan_error']]
+        lights=[r for r in valid if r['kind']=='LIGHT' and r['stage']=='RAW']
+        sessions={}
+        for r in lights:
+            if not r['night']:
+                continue
+            # Inferred equipment is explicitly incomplete; users assign complete trains.
+            train = str(r['train_id']) if r['train_id'] is not None else 'inferred:'+str(r['camera'])+'|'+str(r['telescope'])
+            key=(r['target'],r['night'],train)
+            g=sessions.setdefault(key,{'target':r['target'],'night':r['night'],'train':r['train_name'] or 'Unassigned · '+str(r['telescope'] or '?')+' / '+str(r['camera'] or '?'),'train_key':train,'frames':[]})
+            g['frames'].append(r)
+        sess=[]
+        def metric(items,key):
+            groups={}
+            for item in items:
+                if item[key] is not None:
+                    measured_unit=item.get('metric_meta',{}).get(key,{}).get('unit','as recorded')
+                    groups.setdefault(measured_unit,[]).append(item[key])
+            if not groups:return None
+            summaries={unit:{'min':min(v),'median':statistics.median(v),'max':max(v),'count':len(v),'unit':unit} for unit,v in groups.items()}
+            if len(summaries)==1:return next(iter(summaries.values()))|{'by_unit':summaries}
+            return {'min':None,'median':None,'max':None,'count':sum(len(v) for v in groups.values()),'unit':'mixed units','by_unit':summaries}
+        for g in sessions.values():
+            fr=g.pop('frames')
+            g.update(frame_ids=[r['id'] for r in fr],count=len(fr),exposure=sum(r['exposure'] or 0 for r in fr),
+                     start=min(r['observed'] for r in fr),end=max(r['observed'] for r in fr),
+                     metrics={k:metric(fr,k) for k in list(METRICS)})
+            sess.append(g)
+        targets={}
+        years={}
+        for r in lights:
+            g=targets.setdefault(r['target'],{'name':r['target'],'exposure':0,'count':0,'filters':set(),'trains':set(),'nights':set()})
+            g['exposure']+=r['exposure'] or 0
+            g['count']+=1
+            if r['filter']: g['filters'].add(r['filter'])
+            if r['night']: g['nights'].add(r['night'])
+            g['trains'].add(r['train_name'] or 'Unassigned')
+            if r['observed']:
+                year=r['observed'][:4]
+                years[year]=years.get(year,0)+(r['exposure'] or 0)
+        # Processed-only objects are useful targets too. Display associations do not alter raw metadata.
+        for r in valid:
+            if r['stage']=='PROCESSED' and r['kind'] not in {'DARK','FLAT','BIAS','DARKFLAT'} and r['target']!='Unassigned':
+                targets.setdefault(r['target'],{'name':r['target'],'exposure':0,'count':0,'filters':set(),'trains':set(),'nights':set()})
+        processed = {}
+        known_names,roots = list(targets),self.roots()
+        for r in valid:
+            match = processed_target(r,known_names,roots)
+            if match:
+                name,reason = match
+                r['display_target'],r['target_association'] = name,reason
+                processed.setdefault(name,[]).append(r)
+        with self.connect() as c:
+            preferred_covers = dict(c.execute('SELECT target,frame_id FROM target_covers').fetchall())
+        for name,g in targets.items():
+            assets=sorted(processed.get(name,[]),key=processed_order)
+            g['processed_ids']=[r['id'] for r in assets]
+            g['processed_count']=len(assets)
+            preferred=preferred_covers.get(name)
+            g['preferred_cover_id']=preferred
+            g['cover_is_preferred']=preferred in g['processed_ids']
+            g['cover_id']=preferred if g['cover_is_preferred'] else assets[0]['id'] if assets else None
+        for g in targets.values():
+            for k in ['filters','trains','nights']: g[k]=sorted(g[k])
+            g['first']=g['nights'][0] if g['nights'] else None
+            g['last']=g['nights'][-1] if g['nights'] else None
+            g['sessions']=sum(x['target']==g['name'] for x in sess)
+        campaigns=[]
+        gap=self.settings()['campaign_gap_days']
+        for target in targets:
+            nights=targets[target]['nights']
+            groups=[]
+            for n in nights:
+                if not groups or (date.fromisoformat(n)-date.fromisoformat(groups[-1][-1])).days>gap:
+                    groups.append([])
+                groups[-1].append(n)
+            for group in groups:
+                members=[x for x in sess if x['target']==target and x['night'] in group]
+                campaigns.append({'target':target,'first':group[0],'last':group[-1],'nights':len(group),
+                                  'sessions':len(members),'exposure':sum(x['exposure'] for x in members),
+                                  'frame_ids':[i for member in members for i in member['frame_ids']]})
+        return {'equipment':detected(rows,self.trains(),self.train_defaults()),'quality_exports':self.quality_exports(),'settings':self.settings(),'roots':self.roots(),'trains':self.trains(),'frames':rows,'links':self.links(),
+                'targets':list(targets.values()),'sessions':sorted(sess,key=lambda x:x['night'],reverse=True),'campaigns':campaigns,
+                'stats':{'exposure':sum(r['exposure'] or 0 for r in lights),'raw_lights':len(lights),'sessions':len(sess),
+                         'nights':len({r['night'] for r in lights if r['night']}),'targets':len(targets),'years':years,'monthly':monthly_summary(lights),
+                         'missing_dates':sum(not r['night'] for r in lights),'metrics':{k:metric(lights,k) for k in list(METRICS)}}}

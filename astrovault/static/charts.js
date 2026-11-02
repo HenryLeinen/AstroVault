@@ -1,0 +1,58 @@
+/* Small dependency-free SVG charts and pure aggregation helpers. */
+(function(root){
+'use strict';
+const METRICS={hfr:{label:'HFR',unit:'as recorded'},guiding_rms:{label:'Guiding RMS',unit:'as recorded'},temperature:{label:'Sensor temperature',unit:'°C'},fwhm:{label:'FWHM',unit:'as recorded'},eccentricity:{label:'Eccentricity',unit:'dimensionless'},stars:{label:'Detected stars',unit:'count'}};
+const COLORS=['#8dbdff','#76ddbe','#e7b378','#c0a0ee','#e78fb1','#d4db87','#69cadc','#a9b8cf'];
+const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const finite=value=>typeof value==='number'&&Number.isFinite(value);
+const format=value=>!finite(value)?'—':Math.abs(value)>=1000?value.toLocaleString('en-US',{maximumFractionDigits:0}):Number(value.toPrecision(4)).toString();
+function summary(rows,key){let values=rows.map(r=>r[key]).filter(finite).sort((a,b)=>a-b),n=values.length;if(!n)return null;return {min:values[0],max:values[n-1],median:n%2?values[(n-1)/2]:(values[n/2-1]+values[n/2])/2,count:n};}
+function rawFrames(frames,ids){let allowed=new Set(ids);return frames.filter(f=>allowed.has(f.id)&&f.present&&!f.scan_error&&f.stage==='RAW'&&f.kind==='LIGHT');}
+function trainKey(frame){return frame.train_id!=null?'id:'+frame.train_id:'inferred:'+JSON.stringify([frame.telescope,frame.camera]);}
+function trainLabel(frame){return frame.train_name||[frame.telescope||'Unknown telescope',frame.camera||'Unknown camera'].join(' / ');}
+function seriesKey(frame){return JSON.stringify([frame.filter||'Unknown filter',trainKey(frame)]);}
+function seriesLabel(frame){return `${frame.filter||'Unknown filter'} · ${trainLabel(frame)}`;}
+function groups(rows,key){let out=new Map();for(let r of rows){let label=key(r),group=out.get(label)||{label,value:0,known:0,missing:0};if(finite(r.exposure)){group.value+=r.exposure;group.known++;}else group.missing++;out.set(label,group);}return [...out.values()];}
+function frameTime(row){if(!row.observed)return NaN;return Date.parse(row.observed);}
+function timeLabel(t,span){let iso=new Date(t).toISOString();return span>=86400000?iso.slice(5,10)+' '+iso.slice(11,16):iso.slice(11,19);}
+function metricUnit(row,key){return row.metric_meta?.[key]?.unit||METRICS[key].unit;}
+function metricUnitLabel(rows,key){const units=[...new Set(rows.filter(r=>finite(r[key])).map(r=>metricUnit(r,key)))];return units.length===1?units[0]:units.length?'multiple units':METRICS[key].unit;}
+function scatter(rows,key,mode='timeline'){
+    const units=[...new Set(rows.filter(r=>finite(r[key])).map(r=>metricUnit(r,key)))];
+    if(units.length<=1)return scatterPlot(rows,key,mode,units[0]);
+    return '<p class="hint">Units are shown separately; no conversion is assumed.</p>'+units.map(unit=>'<h4 class="hint">'+escape(unit)+'</h4>'+scatterPlot(rows.map(r=>metricUnit(r,key)===unit?r:{...r,[key]:null}),key,mode,unit)).join('');
+}
+function scatterPlot(rows,key,mode='timeline',measuredUnit){
+    const metric={...METRICS[key],unit:measuredUnit||METRICS[key].unit},stats=summary(rows,key),valid=rows.filter(r=>finite(r[key]));
+    const measured=`${stats?.count||0} / ${rows.length} frames measured`;
+    if(!stats)return `<div class="chart-empty">No ${escape(metric.label)} measurements recorded or imported. Add an image-history/session metadata export in Settings & import, then scan.</div><p class="chart-coverage">${measured}</p>`;
+    const footer=`<div class="chart-range"><span>Min <b>${format(stats.min)}</b></span><span>Median <b>${format(stats.median)}</b></span><span>Max <b>${format(stats.max)}</b></span></div><p class="chart-coverage">${measured} · ${escape(metric.unit)}</p>`;
+    if(mode==='distribution')return histogram(valid,key,metric.unit)+footer;
+    let points=valid.filter(r=>Number.isFinite(frameTime(r)));
+    if(!points.length)return `<div class="chart-empty">Measurements have no valid acquisition timestamps.</div>`+footer;
+    const w=600,h=240,left=62,right=22,top=16,bottom=48;
+    let allTimes=rows.map(frameTime).filter(Number.isFinite),xmin=allTimes.reduce((a,b)=>Math.min(a,b),Infinity),xmax=allTimes.reduce((a,b)=>Math.max(a,b),-Infinity),span=xmax-xmin;
+    if(xmax===xmin){xmin-=30000;xmax+=30000;}
+    let ymin=stats.min,ymax=stats.max,padding=(ymax-ymin)*.12||Math.max(Math.abs(ymin)*.05,.1);ymin-=padding;ymax+=padding;
+    const x=t=>left+(t-xmin)/(xmax-xmin)*(w-left-right),y=v=>h-bottom-(v-ymin)/(ymax-ymin)*(h-top-bottom);
+    let content='';
+    for(let i=0;i<=4;i++){let v=ymin+(ymax-ymin)*i/4,yy=y(v);content+=`<line x1="${left}" x2="${w-right}" y1="${yy}" y2="${yy}" class="chart-gridline"/><text x="${left-10}" y="${yy+4}" text-anchor="end">${escape(format(v))}</text>`;}
+    for(let i=0;i<=2;i++){let t=xmin+(xmax-xmin)*i/2;content+=`<text x="${x(t)}" y="${h-bottom+22}" text-anchor="${i===0?'start':i===2?'end':'middle'}">${timeLabel(t,span)}</text>`;}
+    content+=`<text x="${w-right}" y="${h-5}" text-anchor="end">Acquisition time (UTC)</text>`;
+    const keys=[...new Set(points.map(seriesKey))];let shown=points;
+    if(points.length>2000)shown=Array.from({length:2000},(_,i)=>points[Math.round(i*(points.length-1)/1999)]);
+    for(let row of shown){let color=COLORS[keys.indexOf(seriesKey(row))%COLORS.length],label=`${metric.label}: ${format(row[key])} ${metric.unit} · ${row.observed} · ${seriesLabel(row)} · ${row.path}`;content+=`<circle cx="${x(frameTime(row))}" cy="${y(row[key])}" r="3.3" fill="${color}" opacity=".85"><title>${escape(label)}</title></circle>`;}
+    const legend=keys.map((k,i)=>`<span><i style="background:${COLORS[i%COLORS.length]}"></i>${escape(seriesLabel(points.find(r=>seriesKey(r)===k)))}</span>`).join('');
+    return `<svg class="stat-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="${escape(metric.label)} versus acquisition time"><title>${escape(metric.label)} over time; dots represent measured raw light frames</title>${content}</svg><div class="chart-legend">${legend}</div>${shown.length<points.length?`<p class="hint">Showing ${shown.length} of ${points.length} timed measurements; range statistics use all measurements.</p>`:''}`+footer;
+}
+function histogram(rows,key,measuredUnit){let values=rows.map(r=>r[key]).filter(finite),lo=values.reduce((a,b)=>Math.min(a,b),Infinity),hi=values.reduce((a,b)=>Math.max(a,b),-Infinity),count=Math.min(16,Math.max(1,Math.ceil(Math.sqrt(values.length))));if(lo===hi)count=1;let width=(hi-lo)/count||1,bins=Array(count).fill(0);for(let v of values)bins[Math.min(count-1,Math.floor((v-lo)/width))]++;
+    let w=600,h=240,left=62,right=22,top=16,bottom=48,max=Math.max(4,Math.ceil(Math.max(...bins)/4)*4);let content='';
+    for(let i=0;i<=4;i++){let n=max*i/4,y=h-bottom-(h-top-bottom)*i/4;content+=`<line x1="${left}" x2="${w-right}" y1="${y}" y2="${y}" class="chart-gridline"/><text x="${left-10}" y="${y+4}" text-anchor="end">${format(n)}</text>`;}
+    bins.forEach((n,i)=>{let step=(w-left-right)/count,bh=n/max*(h-top-bottom);content+=`<rect x="${left+i*step+2}" y="${h-bottom-bh}" width="${Math.max(1,step-4)}" height="${bh}" fill="#8dbdff" opacity=".8"><title>${escape(format(lo+i*width))}–${escape(format(lo+(i+1)*width))}: ${n} frames</title></rect>`;});
+    content+=`<text x="${left}" y="${h-bottom+22}">${format(lo)}</text><text x="${w-right}" y="${h-bottom+22}" text-anchor="end">${format(hi)}</text><text x="${w-right}" y="${h-5}" text-anchor="end">${escape(METRICS[key].label)} (${escape(measuredUnit||METRICS[key].unit)})</text><text x="${left}" y="12">Frame count</text>`;
+    return `<svg class="stat-chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="${escape(METRICS[key].label)} distribution"><title>Distribution of available ${escape(METRICS[key].label)} measurements</title>${content}</svg>`;
+}
+function bars(items,label){if(!items.length)return '<div class="chart-empty">No exposure data available.</div>';let maximum=Math.max(1,...items.map(i=>i.value));return `<div class="exposure-bars" role="img" aria-label="${escape(label)}">${items.map((item,i)=>`<div class="exposure-row"><span title="${escape(item.label)}">${escape(item.label)}</span><div><i style="width:${item.value/maximum*100}%;background:${COLORS[i%COLORS.length]}"></i></div><b>${item.known===0?'Unknown':(item.value/3600).toFixed(2)+' h'}${item.missing?`<small title="${item.missing} frames have no exposure metadata"> + ?</small>`:''}</b></div>`).join('')}</div>`;}
+const api={METRICS,summary,rawFrames,trainKey,trainLabel,groups,scatter,bars,frameTime,metricUnitLabel};
+if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.AstroCharts=api;
+})(typeof window!=='undefined'?window:this);

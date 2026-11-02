@@ -1,0 +1,25 @@
+name: Bug report
+description: Report a reproducible AstroVault problem.
+body:
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: AstroVault version, Linux distribution, Python/browser versions and affected file format.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Relevant errors or synthetic example
+      description: Include a small anonymized metadata example when useful; omit personal archives and credentials.

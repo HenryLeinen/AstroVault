@@ -1,0 +1,181 @@
+import argparse
+import json
+import os
+import socket
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+from .catalog import Catalog
+from .thumbnails import Thumbnailer
+from .coverage import summarize as catalog_coverage
+from .archive import listing as registered_files
+
+STATIC = Path(__file__).parent/'static'
+
+def make_handler(catalog, allowed_hosts=()):
+    configured_hosts = {h.lower().strip('[]') for h in allowed_hosts}
+    lock = threading.Lock()
+    state = {'running':False, 'result':None, 'progress':None}
+    thumbnailer = Thumbnailer(Path(catalog.db).parent/'thumbnails')
+    class Handler(BaseHTTPRequestHandler):
+        def respond(self, status, value, mime='application/json'):
+            body = json.dumps(value,allow_nan=False).encode() if mime=='application/json' else value
+            self.send_response(status)
+            self.send_header('Content-Type',mime+('; charset=utf-8' if mime.startswith('text/') or mime=='application/json' else ''))
+            self.send_header('Content-Length',str(len(body)))
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
+            self.send_header('Cache-Control','no-store')
+            self.end_headers()
+            self.wfile.write(body)
+        def allowed_host(self):
+            hosts = self.headers.get_all('Host', [])
+            if len(hosts) != 1:
+                return False
+            try:
+                authority = urlparse('http://'+hosts[0])
+                if authority.username or authority.password or authority.path or authority.query or authority.fragment:
+                    return False
+                hostname = authority.hostname
+                port = authority.port if authority.port is not None else 80
+                # The socket's local destination also covers the actual LAN address
+                # when listening on all interfaces, without accepting arbitrary DNS.
+                local = self.connection.getsockname()[0].lower()
+                allowed = configured_hosts | {'localhost','127.0.0.1','::1',local,
+                    socket.gethostname().lower(), socket.gethostname().split('.')[0].lower()}
+                return hostname in allowed and port == self.server.server_port
+            except ValueError:
+                return False
+        def do_GET(self):
+            if not self.allowed_host():
+                return self.respond(403,{'error':'Host is not allowed'})
+            url=urlparse(self.path)
+            try:
+                if url.path=='/api/catalog':
+                    return self.respond(200,catalog.snapshot())
+                if url.path=='/api/todos':
+                    return self.respond(200,catalog.todos())
+                if url.path=='/api/files':
+                    query=parse_qs(url.query)
+                    return self.respond(200,registered_files(catalog.snapshot(),query.get('target',[None])[0],query.get('session',[None])[0],query.get('related',['1'])[0]!='0',query.get('folder',[''])[0],query.get('q',[''])[0],int(query.get('page',['0'])[0])))
+                if url.path=='/api/coverage':
+                    query=parse_qs(url.query)
+                    return self.respond(200,catalog_coverage(catalog.snapshot(),query.get('catalog',['messier'])[0],query.get('q',[''])[0],query.get('status',[''])[0],int(query.get('page',['0'])[0])))
+                if url.path=='/api/scan':
+                    with lock:
+                        value=dict(state)
+                    return self.respond(200,value)
+                if url.path=='/api/thumbnail':
+                    query = parse_qs(url.query)
+                    frame_id = int(query['id'][0])
+                    with catalog.connect() as c:
+                        row = c.execute('SELECT * FROM frames WHERE id=?', (frame_id,)).fetchone()
+                    if row is None:
+                        return self.respond(404,{'error':'Unknown image'})
+                    record = dict(row)
+                    source = Path(record['path']).resolve()
+                    if not record['present'] or not source.is_file():
+                        return self.respond(404,{'error':'Image file is currently unavailable'})
+                    if not any(source.is_relative_to(Path(root)) for root in catalog.roots()):
+                        return self.respond(403,{'error':'Image is outside registered archive roots'})
+                    try:
+                        payload = thumbnailer.render(record,int(query.get('size',['384'])[0]),query.get('stretch',['auto'])[0])
+                    except Exception as error:
+                        return self.respond(422,{'error':str(error)})
+                    return self.respond(200,payload,'image/jpeg')
+                if url.path=='/api/candidates':
+                    return self.respond(200,catalog.candidates(int(parse_qs(url.query)['id'][0])))
+                assets={'/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
+                if url.path not in assets:
+                    return self.respond(404,{'error':'Not found'})
+                name=assets[url.path]
+                mime={'html':'text/html','js':'text/javascript','css':'text/css'}[name.split('.')[-1]]
+                self.respond(200,(STATIC/name).read_bytes(),mime)
+            except (ValueError,KeyError) as e:
+                self.respond(400,{'error':str(e)})
+        def do_POST(self):
+            if not self.allowed_host():
+                return self.respond(403,{'error':'Host is not allowed'})
+            # JSON-only same-origin mutations; no CORS and no cross-origin forms.
+            origin=self.headers.get('Origin')
+            if origin and origin != 'http://'+self.headers.get('Host',''):
+                return self.respond(403,{'error':'Cross-origin request rejected'})
+            if self.headers.get('Content-Type','').split(';')[0]!='application/json':
+                return self.respond(415,{'error':'JSON required'})
+            try:
+                length=int(self.headers.get('Content-Length','0'))
+                if not 0<length<=1024*1024:
+                    raise ValueError('Invalid request size')
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict):
+                    raise ValueError('Expected JSON object')
+                path=urlparse(self.path).path
+                if path=='/api/roots': value=catalog.add_root(data['path'])
+                elif path=='/api/settings':
+                    with lock:
+                        if state['running']:
+                            return self.respond(409,{'error':'Wait for the current scan before changing settings'})
+                        value=catalog.configure(data)
+                elif path=='/api/quality-exports': value=catalog.add_quality_export(data['path'])
+                elif path=='/api/target-cover': value=catalog.set_target_cover(data['target'],data.get('frame_id'))
+                elif path=='/api/todos': value=catalog.update_todo(data)
+                elif path=='/api/todo-settings': value=catalog.configure_todos(data)
+                elif path=='/api/train-default': value=catalog.set_train_default(data)
+                elif path=='/api/trains': value=catalog.add_train(data)
+                elif path=='/api/assign': value=catalog.assign(data['ids'],data.get('train_id'))
+                elif path=='/api/links': value=catalog.link(int(data['child_id']),int(data['parent_id']),data['relation'])
+                elif path=='/api/scan':
+                    with lock:
+                        if state['running']:
+                            return self.respond(409,{'error':'Scan already running'})
+                        state.update(running=True,result=None,progress={'phase':'discovering','discovered':0,'processed':0,'total':None,'error_count':0})
+                    def update_progress(value):
+                        with lock: state['progress']=value
+                    def work():
+                        try: result=catalog.scan(progress=update_progress)
+                        except Exception as e:
+                            result={'error':str(e)}
+                            with lock:
+                                state['progress'] = dict(state['progress'] or {},phase='failed')
+                        with lock: state.update(running=False,result=result)
+                    threading.Thread(target=work,daemon=True).start()
+                    value={'running':True}
+                else: return self.respond(404,{'error':'Not found'})
+                self.respond(200,{'result':value})
+            except (ValueError,KeyError,TypeError,OSError) as e:
+                self.respond(400,{'error':str(e)})
+    return Handler
+
+def main():
+    parser=argparse.ArgumentParser(description='AstroVault local astrophotography web catalog')
+    parser.add_argument('--host','--bind',default=os.environ.get('ASTROVAULT_HOST','127.0.0.1'),
+                        help='Listen address (default: ASTROVAULT_HOST or 127.0.0.1; use 0.0.0.0 for LAN IPv4)')
+    parser.add_argument('--allowed-host',action='append',default=[],metavar='HOSTNAME',
+                        help='Additional HTTP hostname, without scheme or port; repeat for aliases')
+    parser.add_argument('--port',type=int,default=8787)
+    parser.add_argument('--db',default=str(Path(os.environ.get('XDG_DATA_HOME',str(Path.home()/'.local/share')))/'astrovault/catalog.sqlite3'))
+    parser.add_argument('--scan',action='store_true',help='Scan registered roots and exit')
+    args=parser.parse_args()
+    catalog=Catalog(args.db)
+    if args.scan:
+        print(json.dumps(catalog.scan(),indent=2))
+        return
+    server_type = ThreadingHTTPServer
+    if ':' in args.host:
+        class IPv6HTTPServer(ThreadingHTTPServer):
+            address_family = socket.AF_INET6
+        server_type = IPv6HTTPServer
+    allowed = args.allowed_host + ([args.host] if args.host not in {'0.0.0.0','::'} else [])
+    server=server_type((args.host,args.port),make_handler(catalog,allowed))
+    display_host = '['+args.host+']' if ':' in args.host else args.host
+    print(f'AstroVault listening on {display_host}:{server.server_port}',flush=True)
+    if args.host in {'0.0.0.0','::'}:
+        print(f'Open http://localhost:{server.server_port} locally or use this machine’s LAN address. Trusted networks only; no authentication.',flush=True)
+    else:
+        print(f'AstroVault: http://{display_host}:{server.server_port}',flush=True)
+    try: server.serve_forever()
+    except KeyboardInterrupt: pass
+    finally: server.server_close()
+
+if __name__=='__main__': main()

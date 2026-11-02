@@ -1,2 +1,293 @@
 # AstroVault
-Local Linux web application for astrophotography archives, imaging sessions, calibration libraries and catalog coverage.
+
+A local Linux web application for cataloging astrophotography acquisitions, calibration assets and processed images. Version **0.8.0** includes target/session file browsers, persistent Todo review tasks and a cover slideshow, alongside session statistics, equipment defaults and catalog coverage.
+
+Python **3.11 or newer** is required. The launcher installs dependencies into an isolated virtual environment. Original images are indexed in place and never moved, renamed, deleted or written by AstroVault.
+
+Project resources: [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [licensing status](docs/licensing.md).
+
+## Start on Linux
+
+Clone this repository or extract a source download, then open a terminal in the `AstroVault` directory:
+
+```bash
+python3 --version
+bash start.sh
+```
+
+The first launch downloads NumPy, Pillow, Astropy, the XISF decoder (with LZ4/Zstandard support), tifffile and imagecodecs. The launcher also installs new requirements when upgrading an existing environment. If Linux reports missing venv support, run `sudo apt install python3-venv` and retry. No administrator rights are used by the launcher itself. Later launches reuse the environment.
+
+Open **http://127.0.0.1:8787** in a browser on that computer. In **Settings & import**, register an image directory, then select **Scan archive**. Create optical trains and assign them to selected frames in **Image catalog**. Source paths are paths on the server, not browser upload paths.
+
+The default listen address is `127.0.0.1`. To open the UI from another computer on your trusted LAN:
+
+```bash
+bash start.sh --host 0.0.0.0 --port 8787
+# Or bind to one interface only:
+bash start.sh --host 192.168.1.20 --port 8787
+# Environment alternative:
+ASTROVAULT_HOST=0.0.0.0 bash start.sh
+```
+
+Use `http://<server-LAN-IP>:8787` in the client browser. `--bind` is an alias for `--host`; command-line values override the environment. IPv6 addresses are supported, for example `--host ::1` and browser URL `http://[::1]:8787`. `--host ::` listens on IPv6 interfaces (IPv4 availability depends on Linux configuration). The chosen bind address applies after restarting the server.
+
+The local destination IP, localhost and the machine hostname are accepted HTTP hosts. For a custom DNS alias, add `--allowed-host astro.example` (repeatable, hostname only). Unknown HTTP hosts and cross-origin writes remain rejected. There is no authentication: expose the app only to trusted networks. An SSH tunnel remains an alternative when available.
+
+### Database and rescanning
+
+Default database: `$XDG_DATA_HOME/astrovault/catalog.sqlite3`, or `~/.local/share/astrovault/catalog.sqlite3` if the variable is unset. Preferences, registered roots, optical trains, assignments and relationships are stored there.
+
+```bash
+bash start.sh --port 8787 --db /path/to/catalog.sqlite3
+bash start.sh --scan
+```
+
+The second command scans registered roots once and exits. Avoid starting it while a web scan is in progress. Back up the database with SQLite's backup API, or stop the application before copying the database and its WAL files. Cached metadata can be rebuilt, but equipment assignments, manual relationships and cover preferences need the database backup.
+
+## Upgrade from earlier versions
+
+1. Stop the running AstroVault process with Ctrl+C.
+2. Extract this update into a **new directory**, keeping the old application directory as a fallback.
+3. Run `bash start.sh` from the new `AstroVault` directory. The default database location is unchanged, so registered roots, optical trains and relationships are retained. If you previously used `--db`, pass exactly the same path again.
+4. Select **Scan archive** once to reindex XISF containers and retry files that failed previously.
+
+**All upgrades to 0.6.0:** run **Scan archive** once to recognize previously cached stacked calibration files. Existing records, cover choices, equipment assignments and manual links are retained. The new reader revision automatically schedules unchanged images for metadata re-reading on that first scan. Further scans are incremental.
+
+When upgrading from version 0.1, the first launch migrates the per-file catalog to `(physical path, image index)`. Existing frame IDs become index 0 and retain their equipment assignments and links. Before migrating a populated database, AstroVault saves `catalog.sqlite3.pre-v0.2.sqlite3` beside it (or your custom database filename plus that suffix). The upgrade is transactional. Newly discovered additional images need their own train assignments. A file whose image order changes is identified by index; content-based identity/reconciliation is not implemented.
+
+## Implemented
+
+- A compact observing-year dashboard: 12 monthly integration bars aligned with a target-by-month exposure matrix, year selector, target search, month filtering and exact exposure/frame-count details.
+- Responsive dark web UI with overview, targets, sessions/campaigns, image catalog, calibration library, optical trains and preferences.
+- Recursive, background, incremental metadata scans of registered roots. FITS (`.fits`, `.fit`, `.fts`) primary headers and multi-image XISF FITS keywords are read without decoding image pixels.
+- Persistent per-target cover preferences with a visual chooser and an automatic-selection option. Choices survive rescans and restarts, are used on target cards and session target thumbnails, and never point to raw/calibration frames.
+- Compact target/session/campaign combo boxes with Add session, Add campaign sessions, removable session chips and Clear set. Campaign additions deduplicate existing sessions; selection uses target/night/train identities instead of transient row indices.
+- Processed-only target cards and target-specific processed galleries. Raster PNG/JPG/JPEG/TIF/TIFF assets are preferred over explicitly processed FITS/XISF assets. Targets without a processed match show a placeholder; raw/calibration frames never act as fallback covers. Explicit processed-only objects are listed even without raw acquisitions.
+- A searchable, paginated thumbnail gallery, configurable tile sizes, a larger image viewer with keyboard navigation, and metadata links. FITS/XISF previews have auto-stretched and linear display modes.
+- On-demand JPEG previews cached outside the source directories. FITS primary images, gray/RGB XISF images (including compressed/shuffled data), TIFF, PNG and JPEG are supported.
+- Live progress: indeterminate folder discovery followed by file counts/percentage, current path, elapsed time, indexed/unchanged/error counts and an expandable error report. Scan totals count physical files; a multi-image file can produce several records.
+- TIFF, PNG and JPEG file cataloging as processed assets; adjacent JSON metadata sidecars supply target and provenance details.
+- Frame types: light, dark, flat, bias and dark-flat; stages: raw, master, processed. Original header fields are retained.
+- Nightly target sessions grouped by observing night and equipment. Early-morning exposures default to the previous night using the configurable local noon boundary. UTC acquisition times are retained.
+- Consecutive-night target campaigns, including different optical trains. Target names must currently agree exactly.
+- Target name/train search and sorting by integration, name, recency or session count. Session search and date ranges. Frame search, frame/stage filters and sorting.
+- Complete named optical configurations: telescope, mount, camera, filters, filter wheel, guide scope/camera, focuser, rotator and notes. Batch assignment to frames; create a new configuration when equipment changes.
+- Calibration candidates with explicit matching reasons and unknown fields. Masters rank ahead of individual calibration frames. No automatic confirmation.
+- Manual many-to-many calibration and processing provenance links, including masters to their source frames. Cycles are rejected.
+- Total raw-light integration, annual integration, unique nights, target-session count, per-session integration and available quality/temperature ranges.
+- Quality enrichment from N.I.N.A. image-history CSV and per-image Session Metadata CSV/JSON, with filename matching, source/unit provenance and conflict diagnostics.
+- Overview summaries now include FWHM, star count and eccentricity alongside the other metrics.
+- Time-series scatter plots and histograms for HFR, FWHM, guiding RMS, sensor temperature, eccentricity and detected stars. Graph individual sessions, whole campaigns or custom session sets built with compact selectors; filter by optical train and filter. Graphs include min/median/max and measurement coverage, plus integration bars by filter and observing night. Hover over time-series dots for frame details. No graphing CDN or additional runtime dependency is needed.
+- Import error reporting, missing-file flags and offline-root retention. A rescan does not erase relationships or equipment assignments.
+
+## Monthly observing-year dashboard
+
+The **Overview → Your observing year** section combines monthly totals with a compact Gantt-style target matrix:
+
+- Choose a year; the newest acquisition year is selected initially.
+- The 12 top bars show known raw-light integration for each month across **all targets**. Empty months remain visible.
+- Each target has a row. A colored cell means it was imaged that month; brighter cells indicate more integration, and the cell label gives its duration. Months without acquisitions remain empty—there is no implied continuous observation between active months.
+- Select a month bar to narrow the rows to targets active in that month, sorted by that month's integration. Clear the selection with × to return to all target rows.
+- Select a target cell for its integration in seconds and recorded frame count. Search narrows target rows without changing the all-target monthly bars.
+- Annual target totals appear at the right. The matrix has sticky month labels and a bounded scrolling area, with horizontal scrolling on narrow screens.
+
+Only available, successfully indexed **RAW LIGHT** records contribute. Processed products, masters and calibration frames cannot inflate acquisition totals. The aggregation assigns each frame's complete exposure to the month of its **UTC acquisition start**, matching the existing annual dashboard; it is not grouped by local observing-night date and does not split a frame across a month boundary. Parallel trains accumulate integration independently of elapsed wall-clock time.
+
+Missing acquisition dates are excluded and counted in a note. A target/month with unknown exposure remains visible as activity, marked `?`; partially known exposure is marked `+?`. Unknown durations are not invented as zero. All 12 months are retained even if no acquisition occurred. These views are computed from existing catalog metadata, so upgrading does not require a rescan solely for this feature.
+
+## Targets and processed images
+
+Open **Targets** to browse processed covers. **Choose cover** opens a visual picker for that target's processed images. Select an image and choose **Save cover** to use it as the target card and session target thumbnail. **Automatic selection** restores the default preference order. The choice is stored per target in the catalog database and survives rescans/restarts. If that file becomes unavailable or no longer matches the target, an automatic processed cover is shown while the original preference is retained. If the file returns with the same catalog identity, it becomes the cover again. Renamed/reordered assets may need to be selected again.
+
+**Processed images** opens that target's gallery; **Sessions & graphs** opens its compact acquisition selector. Targets remain visible when no processed image exists, using a placeholder rather than a raw frame.
+
+Association order is explicit `OBJECT` metadata first, then a unique known target name in the filename, then the nearest matching directory within registered roots. Catalog spellings such as M31 / M 31 and NGC7000 / NGC 7000 are normalized for matching. Token boundaries prevent M1 from matching M101. Multiple possible target matches are left unassigned. A filename/folder suggestion is only a display association; it does not create processing-lineage links or overwrite the original metadata. Covers label their association source.
+
+To make an association explicit, add an adjacent sidecar such as `final.png.json` containing `{"OBJECT":"M 31"}`, then rescan. Processed FITS/XISF images must additionally have `"AVSTAGE":"PROCESSED"` when their embedded headers do not distinguish them. A sidecar applies to all indexed images in its container. Processed calibration files do not become target covers.
+
+## Session and session-set graphs
+
+Open **Sessions & campaigns**, choose a target (or All targets), then pick a session or campaign from the combo boxes. **Add session** adds that session to your statistics set. **Add campaign sessions** adds all sessions in the displayed campaign, once each. Use the × on a selected session chip to remove it, or **Clear set** to remove every session. Graphs update immediately. **Graph session** and **Graph campaign** preview one scope without changing your set. The statistics panel also retains its scope selector.
+
+Search and date filters narrow the available choices; they do not remove existing selections. A campaign is added in full, including nights outside a narrower picker date filter. The selected-session area has a bounded scroll region. Custom statistics sets survive in-page navigation and catalog refreshes while their target/night/train identities remain valid; they are browser-session working state and are not saved across a browser reload or application restart. Cover preferences, in contrast, are stored in the database. Campaigns group the same target across consecutive nights; a custom selection can span arbitrary nights, targets and trains.
+
+The filter and optical-train controls affect the plotted frames, range summaries and exposure bars together. Time-series dots represent available measurements at UTC acquisition times and are colored by filter/train combination. Dots are not connected across nights. Distributions pool the currently selected frames; use the filters for instrument/filter-specific comparisons. Units are imported when explicitly supplied (for example `FWHM Unit=Pixels` or `Arcseconds`, or `FWHMPixels`). Otherwise HFR/FWHM/guiding RMS are labeled **as recorded**. Distinct units are plotted and summarized separately, with no implicit conversion. Sensor temperature remains in °C, eccentricity dimensionless and star counts in counts.
+
+Missing measurements are omitted with an explicit measured/selected-frame count. Integration bars sum known raw-light exposures only; missing exposures are flagged. Processing outputs never add acquisition time. Timelines show at most 2,000 sampled points per metric, while summaries and histograms use all valid selected values. No missing HFR, seeing, guiding or weather measurements are calculated from pixels in this version.
+
+## Large-image previews
+
+The old `Preview limit: 80 megapixels per image` error is removed in v0.4.2. The output remains a small display preview; the source resolution does not change.
+
+- **FITS:** sample the read-only primary image mapping, applying FITS scaling only to sampled values.
+- **Uncompressed attached XISF:** map the selected image's samples, respecting byte order, planar/interleaved storage and supported checksums. The whole image is not copied into a NumPy allocation.
+- **TIFF:** map compatible uncompressed image data directly. Compressed/tiled grayscale/RGB TIFFs decode into a temporary disk-backed array under the preview cache, with one decoder worker. This needs temporary disk space approximately equal to the decoded image size; temporary files are removed after rendering or failure. Codec segment buffers are checked against the memory estimate. TIFF MINISWHITE orientation and EXIF orientation are preserved for supported paths.
+- **JPEG:** request a reduced-resolution decode before resizing and orientation handling.
+- **PNG/other raster formats:** check mode/dimensions against the estimated decoding budget before loading pixels, then reduce before creating an orientation copy. These formats can still require a full decode.
+- **Compressed/embedded XISF:** the general decoder still allocates full pixel/compression buffers; estimate their size and refuse a decode exceeding the budget with an actionable message.
+
+Full-decode/codec estimates default to **1024 MiB**. If a particular compressed image requires more and your computer has enough RAM, restart with a larger budget, for example:
+
+```bash
+ASTROVAULT_PREVIEW_MEMORY_MB=2048 bash start.sh
+```
+
+This setting is an allocation estimate, not a process-wide RSS limit: libraries, operating-system mapping/page caches and codec internals also use memory. Mapped previews are not rejected solely for a large total pixel count. Arbitrary cubes/complex samples and unsupported encodings remain outside the supported preview formats. Only one source is decoded at a time by the preview service; previews are cached. No source pixels are rewritten, downscaled or converted on disk.
+
+Regression tests include actual 100 MP TIFF, PNG, FITS and uncompressed XISF containers, compressed floating-point RGB TIFF, planar TIFF/orientation handling, checksum validation and early memory-budget rejection.
+
+## When quality charts have no measurements
+
+Version 0.4.0 only read a narrow set of header names; its overview also omitted star count and eccentricity. Version 0.4.1 corrects those gaps. A chart still needs actual recorded values: N.I.N.A. image-history or plugin measurements are not necessarily embedded in your raw image headers.
+
+1. Upgrade and run **Scan archive** once to refresh the old metadata cache.
+2. If values remain absent, place an existing N.I.N.A. image-history CSV or per-image Session Metadata export under a registered archive root. CSV files are considered automatically; JSON auto-discovery recognizes filenames containing `ImageMetaData` or `ImageHistory` (case-insensitive).
+3. Alternatively register a CSV/JSON file explicitly under **Settings & import → Quality metadata exports**, then scan. Paths refer to the Linux server. The plugin's per-image JSON format is a top-level list of records, distinct from AstroVault's adjacent image-specific metadata sidecars.
+4. Review the scan's quality report (matched/unmatched/ambiguous rows, conflicts) and **Image catalog → Details → Quality measurements** for the exact source/key/unit of each value.
+
+Exports must identify images using `Filename`, `FilePath`, `ImageFilename`, `ImagePath` or `File`, and contain recognized metric columns. N.I.N.A. image-history `Filename`, `HFR`, `Stars`, `FWHM`, `HFR Unit` and `FWHM Unit`, and plugin `FilePath`, `DetectedStars`, `FWHM`, `Eccentricity` and guiding fields are recognized when present. Older exports may omit FWHM or eccentricity entirely.
+
+Exact source paths (including paths relative to the export) are preferred. Windows paths can match a unique indexed basename after transfer to Linux. Duplicate basenames are not guessed. Multi-image containers need an explicit zero-based `ImageIndex` to disambiguate their member images. Embedded measurements take precedence; exports fill missing fields only. Conflicting export values/units remain unknown. Changed or removed exports rebuild their previously imported values on the next scan. Header keys, source filenames and unit labels are retained for inspection.
+
+`STARFWHM` in N.I.N.A. represents an observing-conditions/weather measurement and is deliberately **not** substituted for the image's measured FWHM. Invalid/sentinel values such as NaN, negative star counts or nonpositive FWHM are excluded; a real zero star count is retained. No FWHM is derived from HFR, and no star detection or PSF fitting is performed by this release. If neither images nor exports contain a metric, it cannot be plotted yet; provide a representative header/export to extend source mappings.
+
+Quality exports are bounded to 50 MiB and 100,000 rows per file. Flat per-image records are supported; arbitrary nested JSON, event logs, weather timelines and acquisition-summary reconstruction are not implemented.
+
+## Metadata rules
+
+Header values take priority over directory or filename assumptions. `OBJECT`, `IMAGETYP`, `DATE-OBS`, `EXPTIME`/`EXPOSURE`, `TELESCOP`, `INSTRUME`, `FILTER`, `GAIN`, `OFFSET`, `XBINNING`, `YBINNING`, `NAXIS1/2`, `CCD-TEMP` and `READMODE` are normalized. Quality keys include HFR/FWHM pixel variants, `ECCENTRI`/`ECCENTR`/`ECCENTRICITY`, `STARS`/`STARCNT`/`STAR_CNT`/`STARCOUNT`/`DetectedStars`, and `GUIDERMS` when present. Extended FITS `HIERARCH` names and scalar NINA/image/SubframeSelector XISF properties are supported for recognized quality keys. Adapter mappings and units must be validated against your real files before treating these as cross-source comparable quantities.
+
+`DATE-OBS` without an offset is interpreted as UTC. No filesystem modification time is substituted for a missing acquisition date. HFR and FWHM remain separate measurements. Sensor temperature is not labeled as ambient temperature.
+
+An adjacent sidecar `image.fits.json` or `final.tif.json` is an **AstroVault-specific** JSON object, not a generic N.I.N.A. plugin export. Example:
+
+```json
+{
+  "OBJECT": "M 31",
+  "IMAGETYP": "LIGHT",
+  "AVSTAGE": "PROCESSED",
+  "DATE-OBS": "2026-10-31T22:30:00Z",
+  "FILTER": "RGB"
+}
+```
+
+Sidecar fields override embedded fields for normalization. Keep original files and their sidecars together. `AVSTAGE` is an explicit AstroVault field with values `RAW`, `MASTER`, `PROCESSED`; `IMAGETYP=MASTER DARK` etc. also recognizes master status. FITS/XISF files default to raw unless explicitly marked otherwise or recognized as inferred calibration masters (see Stacked calibration library below). A processed FITS/XISF must therefore be marked with a sidecar if its header does not distinguish it. No inference from a filename alone establishes processing lineage.
+
+### Calibration compatibility
+
+Common checks: camera, gain, offset, both binning axes, dimensions and readout mode. Darks additionally require matching exposure (absolute tolerance 0.001 seconds) and sensor temperature (configurable tolerance). Flats additionally compare filter and the assigned optical train. Flat candidates **always require manual review** for dust pattern, orientation and unchanged optical geometry. A named equipment configuration cannot prove these conditions. Date distance has a configurable maximum. Missing values produce an unknown/review flag; conflicting known values reject a suggestion. Bias candidates do not require matching exposure.
+
+This version proposes calibration *candidates*, not a guarantee of calibration validity. It does not scale darks or create masters. Dark-flat assets are cataloged and can be linked manually; automatic flat-to-dark-flat/bias matching is a later step.
+
+## Known limits and next iterations
+
+This is an initial implementation, not the finished full archive system.
+
+1. Validate import against representative N.I.N.A. FITS/XISF, Session Metadata plugin exports, image-history CSV and logs. Per-image CSV/JSON quality exports are supported; acquisition summaries, sequence files, weather logs, N.I.N.A. event logs and PHD2 logs are **not yet parsed**. FITS extension images, tiled/compressed FITS, general XISF-native acquisition-property normalization and camera-native raw formats are not supported yet (recognized scalar quality properties are supported). Multi-image XISF is supported: each top-level image has its own index, metadata, preview and catalog record; nested thumbnails/previews do not count as acquisitions.
+2. Add explicit campaign/session editing, target aliases and coordinate-aware identity. Current sessions are computed views with no persistent IDs; same-target blocks on one night and train are grouped together. Session end currently means the last exposure's start, not its completion. True elapsed/active/overhead time is not calculated.
+3. Add reviewed batch calibration assignment, master lineage import from processing records and optical-configuration validity intervals. Current links operate per image.
+4. Add rejection flags, accepted/rejected exposure totals, additional plot types, analysis-algorithm provenance and quality-report export. Session/campaign time-series, distributions, filter-specific integration and custom session sets are implemented. Gallery previews are display derivatives capped at 384 px (tiles) or 1400 px (viewer), without the former 80-megapixel source-image cutoff. Large FITS/uncompressed attached XISF sources are mapped and sampled; TIFF sources are mapped directly where possible or decoded to a temporary mapped file. PNG/other raster and compressed/embedded XISF decoding remain subject to an estimated memory budget. Arbitrary cubes/complex samples are unsupported. CFA mosaics are shown in grayscale; there is no debayering or color calibration. Unsupported preview encodings leave metadata accessible and show an explanatory error when opened. Preview cache files may be deleted while the app is stopped; they are regenerated on demand. No cache size quota is implemented yet.
+5. Add file hashing, duplicate-content handling, directory watch, resumable scan jobs and permission-error coverage. Incremental detection currently uses path, file size and modification time (plus sidecar modification time). Copies at different paths are separate records and can inflate integration. Mountpoints that exist but are empty cannot be distinguished reliably from intentionally emptied folders.
+6. Add SQL-backed pagination and scalable aggregate queries before large production archives. Current API returns the whole catalog; gallery pagination shows 48 images per page, and the table renders at most 500 matching rows. The gallery is paginated in the browser, not in SQL. Quality summaries span the selected catalog globally and should not be interpreted as calibrated cross-instrument comparisons.
+7. Add richer saved filters, charts, export, optional German localization, optional LAN authentication and a packaged systemd/Docker deployment.
+
+No user dataset was available during implementation. Regression tests use synthetic headers and image pixels. Browser checks verify monthly year switching, target search, compact layout, exact cell details, month-to-target filtering and missing-exposure markers with synthetic data. Other browser checks also verify the overview summaries and session graphs for all three metrics recovered from a CSV when the image headers contain none. Other checks cover cover picking/saving, compact target/session/campaign selectors, set add/remove/clear behavior, processed target cards, target galleries, session/campaign/custom-set graphs, filter-specific distributions, gallery layout, preview/stretch controls, search and scan report using a synthetic API fixture; the real Python API is tested separately. Import compatibility with your actual files still needs validation.
+
+## Validation
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+node --check astrovault/static/app.js
+node --check astrovault/static/explorer.js
+node --check astrovault/static/charts.js
+node tests/test_charts.cjs
+node --check astrovault/static/session-model.js
+node tests/test_sessions.cjs
+node --check astrovault/static/monthly.js
+node --check astrovault/static/dashboard.js
+node tests/test_monthly.cjs
+```
+
+The 108-test Python suite covers scoped file trees, task lifecycle/quality thresholds/hash verification, archive HTTP routes, catalog matching/pagination/number ranges, detected equipment, persistent defaults and HTTP validation, plus catalog matching/pagination/number ranges, detected equipment, persistent defaults and HTTP validation, plus master classification/overrides, cross-night master reuse, upgrade preservation, configurable binding and hostname/origin guards, as well as monthly integration/target-cell conservation, UTC/year boundaries, unknown exposures and undated frames, raw-only inclusion, leap day, empty calendars, 100-megapixel previews across four formats, compressed TIFF temporary maps, TIFF color/orientation handling, preview memory guards, XISF checksums, extended headers/properties, per-image CSV/JSON imports, metadata cache refresh, unit separation, ambiguous/conflicting joins, stale-export removal, quality-import HTTP behavior, saved cover persistence/fallback/reset/validation, the cover API, processed-target matching, cover exclusion rules and exposure accounting, campaign graph membership, multi-image indexing, legacy-database migration, monotonic progress, cached previews, compressed XISF codec roundtrips, HTTP thumbnail responses, import idempotence/source preservation, observing nights/DST, multi-night campaigns, exposure accounting, missing metadata, calibration conflicts and uncertainty, missing/offline files, sidecars, equipment persistence, corrupt inputs, provenance cycles, XISF metadata and local HTTP guards. The JavaScript checks cover the monthly matrix, labels, selection/filtering, escaping and unknown-exposure states, stable session identities, add/remove and campaign deduplication, filter independence and reconciliation, missing values, raw-frame selection, timelines, distributions, sampling, exposure coverage and text escaping. Node is needed only for JavaScript checks, not to run AstroVault.
+
+See `docs/architecture.md` for the domain model and development roadmap.
+
+### Stacked calibration library
+
+Calibration library opens with **Stacked masters** selected. The stage selector can show **All calibration assets**, RAW or PROCESSED. All original frames are still indexed. Masters can be anywhere beneath a registered root, including near lights under one night's folder; there is no requirement to duplicate them in each night of a campaign.
+
+Explicit `AVSTAGE` overrides stage inference. `IMAGETYP`/`FRAME` containing MASTER identifies an explicit master. Otherwise calibration frames can be inferred as masters from `NCOMBINE`, `NSTACK` or `STACKCNT` (integer input count ≥2), a filename such as `masterFlat`, `dark_master`, `stacked_bias`, `integrated_flat` or `masterDarkFlat`, or an immediate folder named `master`, `masters`, `masterframes`, `mastercalibration` or `stackedcalibration`. Generic Darks/Flats/Bias folders alone do not imply a stack. Known LIGHT headers are never promoted by a calibration filename. A filename conflicting with a known calibration type leaves the stage unchanged. An unknown type can be inferred from a recognized master filename.
+
+Inferred classifications are labeled in the table and explained in Details. Correct ambiguous names using an adjacent `image.ext.json` sidecar, for example `{"IMAGETYP":"FLAT","AVSTAGE":"MASTER"}`, then rescan. These hints identify assets; they do not prove their input lineage or calibration suitability. Candidate review still checks known equipment and acquisition metadata and allows reuse across different observing nights within the configured age limit. Folder proximity alone creates no links.
+
+
+### Target acquisition interval search
+
+In **Targets**, select **Calendar month** (for example November 2026) to fill **From (UTC)** and **Through (UTC)**, or set those dates directly for a custom inclusive interval. Either bound can be left open. **Clear dates** restores all acquisition dates. Search text and optical-train filters combine with the interval; an optical train must have matching acquisitions in the interval. An inverted interval shows a validation message. Filters remain selected when navigating away and back during the current page lifetime.
+
+Only available, successfully indexed RAW LIGHT acquisitions with a timestamp establish a match. Processed-image creation dates, calibration dates, and undated lights are excluded from interval matching. Each frame is assigned by its UTC exposure-start date, consistent with the monthly dashboard, independently of the configurable observing-night boundary. Actual frame dates are checked: overlapping a target's first/last archive dates alone is insufficient. A selected month always includes a year.
+
+Cards retain their chosen processed cover and archive totals, and show a separate **In interval** summary of matching raw integration, frame count, intersecting session count and acquisition dates. Unknown exposures are counted explicitly. Integration, recency and session sorting use the matching period when an interval is active. The Sessions & graphs button opens the target's full session history. No rescan is required when upgrading from v0.6.0 for these UI filters.
+
+Run `node tests/test_target_interval.cjs` for acquisition-interval checks, including UTC month/year boundaries, leap years, gaps, equipment intersections and exclusion rules.
+
+
+### Detected equipment and session-derived optical trains
+
+Open **Optical trains** to review equipment combinations detected in dated raw-light sessions. Select **Configure train from these sessions** to populate a new profile from its telescope, imaging camera, reported accessories and observed filters. Review its name and equipment, then save. The configuration form uses equipment selectors; **Add equipment missing from headers** adds an option for components not reported by your acquisition software. Saved profiles remain historical snapshots, and existing free-text profiles remain available.
+
+Detection reads the normalized telescope/camera/filter fields and these optional header or sidecar keys (case-insensitive): `MOUNT`, `MOUNTNAME`, `MOUNT_NAME`; `FILTERWHEEL`, `FILTER_WHEEL`, `FWHEEL`, `FWNAME`; `GUIDESCOPE`, `GUIDE_SCOPE`, `GUIDETEL`; `GUIDECAM`, `GUIDECAMERA`, `GUIDE_CAMERA`; `FOCUSER`, `FOCUSERNAME`, `FOCNAME`; `ROTATOR`, `ROTATORNAME`, `ROTNAME`. Missing components stay unknown. Filters are combined across a configuration's sessions rather than splitting trains per filter. It does not infer unreported equipment from filenames, focal length or mount behavior.
+
+Enable **Use as default** when saving a suggestion, or choose an existing compatible train in that suggestion's **Default optical train** selector and save the default. Defaults assign matching **unassigned RAW LIGHT** records immediately and at the end of subsequent scans. Master, calibration and processed records remain available for explicit train assignment. Existing nonempty assignments are never replaced. Removing a default stops future automatic assignments and retains existing assignments. Changing a default also retains already assigned frames; change those explicitly in Image catalog when needed.
+
+Matching uses the exact reported equipment combination, including which components are missing. Additional reported equipment produces a different configuration. A signature does not contain filter selection, target or date. Thus two real setups with identical reported fields cannot be distinguished automatically: use separate profiles and manual assignment if geometry or unreported components differ. A default conflicting with a reported component is rejected.
+
+### Catalog coverage
+
+The new **Catalog coverage** page lists all numbered entries for the selected catalog, in numeric order, with processed-image covers for entries already present in your archive. Unimaged entries have placeholders. The full list is paged in groups of 48 and can be searched or filtered to imaged/missing entries. The header always reports the full catalog's entry count, imaged-entry count and coverage percentage, independently of these display filters:
+
+`coverage = 100 × matched numbered entries / all numbered entries`.
+
+Ranges are Messier M 1–110 (110 entries), Caldwell C 1–109 (109), NGC 1–7840 (7840) and IC 1–5386 (5386). NGC/IC denominators retain original numbered slots, including duplicate, stellar and unidentified historical entries, rather than claiming a count of distinct physical deep-sky objects. An entry is imaged when at least one valid available raw light or processed asset is associated with an archive target whose designation matches it. Repeated sessions and aliases do not count the same catalog number twice. Missing exposures do not invalidate an acquisition's existence.
+
+Matches accept explicit catalog identifiers in target names, with case, whitespace and leading-zero normalization (for example `M31`, `M 031`, `NGC0224`). Identifier boundaries prevent M 1 matching M 101 and prevent assigning NGC component suffixes such as NGC7000A to the base number. Bundled Messier/NGC/IC and Caldwell cross-identifications support alternate catalog names. Common names are resolved only when present as explicit bundled aliases (for example Pleiades or Hyades); arbitrary nicknames are not searched online. M 102 is retained as its numbered entry and requires an explicit Messier designation, avoiding an unannounced choice among disputed identities. A component identifier of a compound Caldwell entry can establish a designation match; this does not verify the full field or physical extent.
+
+**Imaged** is an archive-designation criterion, not a quality/rejection assessment or an astrometric field-of-view test. Cards show matching recorded names, raw integration and image counts. Their Explore buttons open those targets, and processed previews reuse the existing preferred cover. Rebuild the view by refreshing; no additional scan is needed when upgrading from 0.6.x.
+
+All catalog matching runs offline. Bundled data attribution and source definitions are in `astrovault/data/ATTRIBUTION.md`. The derived OpenNGC identifier subset is distributed under CC BY-SA 4.0; the included license applies to that data, not automatically to independently written application code.
+
+
+### Registered folders and files
+
+Each target card has **Folders & files**. On **Sessions & campaigns**, the same button opens the session currently selected in the session combo box; recent-session rows also have **Files**. The dialog shows a folder tree and a searchable list of registered image records, paged 100 at a time, including physical server paths, file availability, frame type/stage and a Details action. Multi-image XISF members are distinct records; the header separately counts physical files.
+
+The target view includes its raw/calibration/processed records and display-associated processed assets. A session starts with its exact raw-light membership. **Include confirmed relationships** adds calibration/processing ancestors and confirmed derived processing descendants. A shared calibration master does not pull in its other sessions or targets. Unlinked nearby files are not guessed into a session. The view uses the catalog only: it does not browse arbitrary server directories, show unregistered sidecars/logs, open a desktop file manager, or modify source files.
+
+This release also corrects target-card actions after date-interval filtering, so actions still refer to the original target when interval summaries are displayed.
+
+### Todo review workflow
+
+The new **Todo** page generates open review suggestions and supports manual tasks, notes, done/dismissed states, reopening closed tasks and status/type filters. Lists are paged 25 at a time. Decisions and notes persist in the existing SQLite database. Automatic suggestions no longer supported by current data become **resolved** when they have saved history. Done/dismissed decisions remain in history; an open condition is not silently completed by browsing it. Add a manual follow-up when a resolved suggestion needs further tracking.
+
+Suggested categories:
+
+* **Stack session / record processing output:** raw lights in the session lack confirmed `derived_from` lineage to a valid processed output. A target cover does not establish which sessions were stacked. Stack externally, then import the output and record processing links, or mark the task done with a note.
+* **Review poor-quality image set:** at least the configured minimum number and fraction of raw lights fail one enabled limit. Defaults are eccentricity >0.75, star count <20 or FWHM >6 pixels, with at least 3 failing frames and a failing fraction of 0.5. FWHM is evaluated only when imported units explicitly match the chosen pixels/arcseconds unit. Unknown measurements/units do not fail, and zero disables a metric. These thresholds suggest review rather than asserting scientific rejection. Use session graphs to decide whether to keep or delete a set externally.
+* **Review possible duplicate calibration files:** distinct calibration files share recorded settings and size. Raw calibration candidates must also have the same recorded acquisition timestamp. Master candidates can span nights. Multi-image members of the same XISF are not compared as separate physical copies. Large groups are split into batches of at most 32 files; this is candidate generation, not an exhaustive archive-wide duplicate search.
+* **Import / assign a processed cover:** a target has no available associated processed cover. Register the processed-output directory, scan, supply correct OBJECT metadata/sidecars where needed, and choose a preferred cover on Targets.
+
+**Compare file hashes** reads complete candidate physical files in chunks and reports SHA-256 byte-identical groups. Different file bytes, including different FITS/XISF headers or encodings, do not prove that pixels differ; semantic pixel-equivalence is not tested. Different sidecars are not hashed. The UI states that hashing can take time for large files. A changed candidate requires a rescan; cached verification is invalidated when the registered file version changes. Comparison does not delete, move, deduplicate or modify any source. Confirm required copies and provenance before cleaning up externally, then scan again.
+
+Todo keys for sessions use the earliest registered raw-frame ID in a computed session. They survive ordinary incremental rescans and whole-session train assignment, but splitting/merging sessions can produce a different suggestion; saved history is retained. The Todo tables and quality preferences are added automatically on upgrade.
+
+### Fullscreen cover slideshow / kiosk presentation
+
+Select **▶ Cover slideshow** in the page header. All targets with available processed covers are shown in target-name order using their current chosen/automatic cover. Images are fit without cropping and displayed through the existing preview pipeline (up to 1400 px), rather than loading full scientific image arrays in the browser. The default interval is 15 seconds; choose 5–120 seconds, pause/play, or navigate previous/next. Arrow keys navigate, Space toggles pause and Escape exits. Controls appear on pointer movement or keyboard focus and fade during playback.
+
+The slideshow requests native fullscreen from the button click. Browser support/permissions can deny it; a window-filling presentation remains available and reports that mode. The **Fullscreen** control retries from a user gesture. Exiting native fullscreen also closes the presentation. An independently configured browser kiosk can still use the window-filling view.
+
+The overlay can occupy any of the four corners and always includes target name, acquisition date/range (UTC), known raw-light integration and optical trains/equipment. Missing dates, exposures or assignments are labeled. If the cover has explicit processing lineage to available raw lights, metadata comes from those linked sources. Otherwise the overlay is labeled **Target acquisition history · cover source lineage not recorded** and uses that target's raw acquisitions. It never claims that an unlinked processed cover contains the entire archive's integration. Multiple trains are listed where applicable. This is a presentation preview, not a color-managed scientific display or a full-resolution export.
+
+Upgrade from v0.7.0 by restarting the app and refreshing the browser. No metadata rescan is required for these features. Existing catalog records, train defaults, cover choices and relationships are retained.
+
+Additional JavaScript check: `node tests/test_archive_model.cjs` verifies slideshow source selection, missing metadata and session references.

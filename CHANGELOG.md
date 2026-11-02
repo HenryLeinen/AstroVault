@@ -1,0 +1,38 @@
+# Changelog
+
+## 0.8.0
+
+- Add registered folder trees and paged file lists for targets and sessions.
+- Add Todo suggestions for session stacking, poor-quality sets, calibration copies and missing covers, with persistent notes and review states.
+- Add configurable quality-task thresholds and full-file SHA-256 comparisons for calibration duplicate candidates.
+- Add a fullscreen-capable processed-cover slideshow with acquisition metadata, corner selection, playback controls and a viewport fallback.
+- Correct target-card actions when acquisition-interval filtering adds period summaries.
+
+## 0.7.0
+
+- Configure optical trains from detected equipment and session-derived suggestions.
+- Apply reviewed default trains to matching unassigned raw lights, including future scans.
+- Add offline Messier, NGC, Caldwell and IC coverage with numbered cards and catalog-wide percentages.
+
+## 0.6.1
+
+- Filter target acquisitions by calendar month or inclusive UTC date interval.
+- Show matching-period integration and sessions alongside archive totals.
+
+## 0.6.0
+
+- Default the calibration library to stacked masters and label inferred master classifications.
+- Recognize common calibration-master filenames and stacking metadata.
+- Configure HTTP binding through command-line options or environment settings.
+
+## 0.5.0
+
+- Add monthly exposure totals and a compact target-by-month acquisition matrix.
+
+## Earlier releases
+
+Earlier iterations introduced the local catalog, session/campaign statistics, multi-image XISF indexing, image galleries and previews, quality-export imports, processed target covers and saved cover preferences. See the architecture and README for current behavior and limitations.
+
+## Repository setup
+
+The initial Git import includes the completed 0.8.0 application, CI configuration, contribution guidance, issue/PR templates and distribution checks. No personal image archive or catalog database is included.

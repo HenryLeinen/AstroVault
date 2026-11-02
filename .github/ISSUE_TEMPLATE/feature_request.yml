@@ -1,0 +1,17 @@
+name: Feature request
+description: Propose a concrete archive-management improvement.
+body:
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use case
+      description: What task are you trying to complete?
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Requested behavior
+      description: Describe the outcome and any important scientific or metadata constraints.
+    validations:
+      required: true
