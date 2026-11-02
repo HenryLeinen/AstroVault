@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.0
+
+- Add persistent session/campaign/filter/unit quality thresholds, draggable red dashed cutoffs, numeric and keyboard controls.
+- Highlight rejected LIGHTS across all charts with combined rules; distinguish missing measurements and review frame decisions.
+- Save accepted LIGHT stacking sets and export source path lists or indexed JSON manifests, with availability/version validation.
+
 ## 0.9.3
 
 - Add multi-folder selection, cross-location selection review, select-displayed and bulk registration to the archive chooser.

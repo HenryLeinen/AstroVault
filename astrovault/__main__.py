@@ -1,3 +1,4 @@
+from . import selection
 from .folders import browse as browse_folders
 import argparse
 import json
@@ -53,6 +54,11 @@ def make_handler(catalog, allowed_hosts=()):
                 return self.respond(403,{'error':'Host is not allowed'})
             url=urlparse(self.path)
             try:
+                if url.path=='/api/quality-selection':
+                    return self.respond(200,selection.state(catalog,json.loads(parse_qs(url.query)['scope'][0])))
+                if url.path=='/api/stacking-set':
+                    query=parse_qs(url.query)
+                    return self.respond(200,selection.export_set(catalog,query['id'][0],query.get('format',['json'])[0]))
                 if url.path=='/api/folders':
                     query=parse_qs(url.query)
                     return self.respond(200,browse_folders(query.get('path',[None])[0],query.get('q',[''])[0],int(query.get('page',['0'])[0])))
@@ -92,7 +98,7 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,payload,'image/jpeg')
                 if url.path=='/api/candidates':
                     return self.respond(200,catalog.candidates(int(parse_qs(url.query)['id'][0])))
-                assets={'/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
+                assets={'/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
                 if url.path not in assets:
                     return self.respond(404,{'error':'Not found'})
                 name=assets[url.path]
@@ -127,6 +133,11 @@ def make_handler(catalog, allowed_hosts=()):
                             value=catalog.add_roots(data['paths']) if 'paths' in data else catalog.add_root(data['path'])
                         else:
                             value=catalog.unregister_roots(data.get('path'), data.get('all',False))
+                elif path in {'/api/quality-thresholds','/api/stacking-sets'}:
+                    with lock:
+                        if state['running']:
+                            return self.respond(409,{'error':'Wait for the current scan before saving quality selections'})
+                        value=selection.update(catalog,data) if path=='/api/quality-thresholds' else selection.create_set(catalog,data)
                 elif path=='/api/settings':
                     with lock:
                         if state['running']:

@@ -45,6 +45,8 @@ class Catalog:
                 c.execute("ALTER TABLE frames ADD COLUMN metric_meta TEXT NOT NULL DEFAULT '{}'")
             if 'calibration_meta' not in {r[1] for r in c.execute('PRAGMA table_info(frames)')}:
                 c.execute("ALTER TABLE frames ADD COLUMN calibration_meta TEXT NOT NULL DEFAULT '{}'")
+            from .selection import initialize as initialize_selection
+            initialize_selection(c)
             c.execute('CREATE TABLE IF NOT EXISTS catalog_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
             c.execute('CREATE TABLE IF NOT EXISTS quality_exports(path TEXT PRIMARY KEY)')
             c.execute("CREATE TABLE IF NOT EXISTS todo_state(key TEXT PRIMARY KEY,status TEXT NOT NULL,notes TEXT NOT NULL,task TEXT NOT NULL)")
