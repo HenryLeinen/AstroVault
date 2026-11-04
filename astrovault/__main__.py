@@ -1,3 +1,4 @@
+from . import processing
 from . import selection
 from .folders import browse as browse_folders
 import argparse
@@ -98,7 +99,7 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,payload,'image/jpeg')
                 if url.path=='/api/candidates':
                     return self.respond(200,catalog.candidates(int(parse_qs(url.query)['id'][0])))
-                assets={'/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
+                assets={'/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
                 if url.path not in assets:
                     return self.respond(404,{'error':'Not found'})
                 name=assets[url.path]
@@ -133,6 +134,11 @@ def make_handler(catalog, allowed_hosts=()):
                             value=catalog.add_roots(data['paths']) if 'paths' in data else catalog.add_root(data['path'])
                         else:
                             value=catalog.unregister_roots(data.get('path'), data.get('all',False))
+                elif path in {'/api/processing-assignment','/api/image-classification'}:
+                    with lock:
+                        if state['running']:
+                            return self.respond(409,{'error':'Wait for the scan before assigning processing outputs'})
+                        value=processing.assign(catalog,data) if path=='/api/processing-assignment' else processing.classify(catalog,data)
                 elif path in {'/api/quality-thresholds','/api/stacking-sets'}:
                     with lock:
                         if state['running']:

@@ -47,6 +47,8 @@ class Catalog:
                 c.execute("ALTER TABLE frames ADD COLUMN calibration_meta TEXT NOT NULL DEFAULT '{}'")
             from .selection import initialize as initialize_selection
             initialize_selection(c)
+            c.execute('CREATE TABLE IF NOT EXISTS session_processing(session TEXT,output_id INTEGER REFERENCES frames(id),reviewed_ids TEXT NOT NULL,input_ids TEXT NOT NULL,PRIMARY KEY(session,output_id))')
+            c.execute('CREATE TABLE IF NOT EXISTS frame_classifications(frame_id INTEGER PRIMARY KEY REFERENCES frames(id),kind TEXT NOT NULL,stage TEXT NOT NULL)')
             c.execute('CREATE TABLE IF NOT EXISTS catalog_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
             c.execute('CREATE TABLE IF NOT EXISTS quality_exports(path TEXT PRIMARY KEY)')
             c.execute("CREATE TABLE IF NOT EXISTS todo_state(key TEXT PRIMARY KEY,status TEXT NOT NULL,notes TEXT NOT NULL,task TEXT NOT NULL)")
@@ -253,7 +255,8 @@ class Catalog:
         return result
     def frames(self):
         with self.connect() as c:
-            return [dict(r)|{key:json.loads(r[key] or '{}') for key in ('metric_meta','calibration_meta')} for r in c.execute('SELECT frames.*, trains.name AS train_name FROM frames LEFT JOIN trains ON trains.id=frames.train_id WHERE frames.unregistered=0 ORDER BY observed DESC,path,image_index')]
+            overrides={r['frame_id']:dict(r) for r in c.execute('SELECT * FROM frame_classifications')}
+            return [dict(r)|{key:json.loads(r[key] or '{}') for key in ('metric_meta','calibration_meta')}|({'kind':overrides[r['id']]['kind'],'stage':overrides[r['id']]['stage'],'classification_override':True} if r['id'] in overrides else {}) for r in c.execute('SELECT frames.*, trains.name AS train_name FROM frames LEFT JOIN trains ON trains.id=frames.train_id WHERE frames.unregistered=0 ORDER BY observed DESC,path,image_index')]
     def trains(self):
         with self.connect() as c:
             return [dict(r) | {'components':json.loads(r['components'])} for r in c.execute('SELECT * FROM trains')]
@@ -352,6 +355,7 @@ class Catalog:
         if relation not in {'calibration','derived_from'} or child==parent:
             raise ValueError('Invalid relationship')
         with self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
             rows = c.execute('SELECT id,kind FROM frames WHERE id IN (?,?)',(child,parent)).fetchall()
             if len(rows)!=2:
                 raise ValueError('Unknown frame')
@@ -421,6 +425,8 @@ class Catalog:
                 c.execute('INSERT INTO target_covers VALUES(?,?) ON CONFLICT(target) DO UPDATE SET frame_id=excluded.frame_id',(target,frame_id))
         return {'target':target,'preferred_cover_id':frame_id}
 
+    def processing_records(self):
+        with self.connect() as c:return [dict(r)|{'reviewed_ids':json.loads(r['reviewed_ids']),'input_ids':json.loads(r['input_ids'])} for r in c.execute('SELECT * FROM session_processing')]
     def snapshot(self):
         rows=self.frames()
         valid=[r for r in rows if r['present'] and not r['scan_error']]
@@ -469,12 +475,16 @@ class Catalog:
                 targets.setdefault(r['target'],{'name':r['target'],'exposure':0,'count':0,'filters':set(),'trains':set(),'nights':set()})
         processed = {}
         known_names,roots = list(targets),self.roots()
+        from .processing import ancestry
+        by_id={r['id']:r for r in rows}
+        source_map=ancestry(rows,self.links())
         for r in valid:
-            match = processed_target(r,known_names,roots)
+            names={by_id[i]['target'] for i in source_map.get(r['id'],set()) if by_id[i]['target']!='Unassigned'}
+            match = (next(iter(names)),'Confirmed source relationships') if len(names)==1 else processed_target(r|{'stage':'PROCESSED'} if r['stage']=='MASTER' else r,known_names,roots)
             if match:
                 name,reason = match
                 r['display_target'],r['target_association'] = name,reason
-                processed.setdefault(name,[]).append(r)
+                if r['stage']=='PROCESSED':processed.setdefault(name,[]).append(r)
         with self.connect() as c:
             preferred_covers = dict(c.execute('SELECT target,frame_id FROM target_covers').fetchall())
         for name,g in targets.items():
@@ -504,7 +514,7 @@ class Catalog:
                 campaigns.append({'target':target,'first':group[0],'last':group[-1],'nights':len(group),
                                   'sessions':len(members),'exposure':sum(x['exposure'] for x in members),
                                   'frame_ids':[i for member in members for i in member['frame_ids']]})
-        return {'equipment':detected(rows,self.trains(),self.train_defaults()),'quality_exports':self.quality_exports(),'settings':self.settings(),'roots':self.roots(),'trains':self.trains(),'frames':rows,'links':self.links(),
+        return {'equipment':detected(rows,self.trains(),self.train_defaults()),'quality_exports':self.quality_exports(),'settings':self.settings(),'roots':self.roots(),'trains':self.trains(),'frames':rows,'links':self.links(),'processing_records':self.processing_records(),
                 'targets':list(targets.values()),'sessions':sorted(sess,key=lambda x:x['night'],reverse=True),'campaigns':campaigns,
                 'stats':{'exposure':sum(r['exposure'] or 0 for r in lights),'raw_lights':len(lights),'sessions':len(sess),
                          'nights':len({r['night'] for r in lights if r['night']}),'targets':len(targets),'years':years,'monthly':monthly_summary(lights),

@@ -29,22 +29,15 @@ def generated(snapshot,settings):
         task={'key':key(kind,fields.get('session') or fields.get('target') or fields.get('frame_ids')),
               'type':kind,'title':title,'notes':'','status':'open','manual':False}|fields
         tasks.append(task)
-    parents={}
-    for link in snapshot['links']:
-        if link['relation']=='derived_from':parents.setdefault(link['child_id'],set()).add(link['parent_id'])
-    confirmed_sources=set()
-    for f in valid.values():
-        if f['stage']!='PROCESSED':continue
-        frontier={f['id']};seen=set()
-        while frontier:
-            seen|=frontier;frontier=set().union(*(parents.get(i,set()) for i in frontier))-seen
-        confirmed_sources|={i for i in seen if i in valid and valid[i]['kind']=='LIGHT' and valid[i]['stage']=='RAW'}
+    from .processing import completed, output
+    confirmed_sources=completed(snapshot)
     for session in snapshot['sessions']:
         ids=session['frame_ids'];ref=session_ref(session);lights=[valid[i] for i in ids if i in valid]
         missing=[i for i in ids if i not in confirmed_sources]
         if missing:
-            add('stack','Stack session / record processing output',session=ref,target=session['target'],frame_ids=ids,
-                detail=f"{session['night']} · {session['train']} · {len(missing)} of {len(ids)} lights have no confirmed derived processed output. A cover alone does not prove this session was stacked.")
+            existing=[f['id'] for f in valid.values() if output(f) and (f.get('display_target') or f['target'])==session['target']]
+            add('stack','Assign existing processing output to session' if existing else 'Stack session / record processing output',session=ref,target=session['target'],frame_ids=ids,existing_outputs=existing,
+                detail=(f'{len(existing)} stacked/processed images are already registered for this target. Confirm the sessions and calibration actually used. ' if existing else '')+f"{session['night']} · {session['train']} · {len(missing)} of {len(ids)} lights have no confirmed derived processed output. A cover alone does not prove this session was stacked.")
         bad=[];counts={};measured=0
         for frame in lights:
             reasons=[];has_metric=False

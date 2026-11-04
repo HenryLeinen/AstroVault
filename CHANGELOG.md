@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1
+
+- Recognize confirmed stacked LIGHT masters as completed processing and turn existing-output Todo suggestions into explicit session-assignment tasks.
+- Add visual bulk assignment of sessions, processed/stacked outputs and calibration masters, with optional saved stacking-set inputs.
+- Persist reviewed-session completion separately from exact accepted-input lineage; add reversible per-image classification overrides.
+
 ## 0.10.0
 
 - Add persistent session/campaign/filter/unit quality thresholds, draggable red dashed cutoffs, numeric and keyboard controls.
