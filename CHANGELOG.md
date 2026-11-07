@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0
+
+- Add configurable Dark, Light and Follow system appearance in Settings & import.
+- Persist browser preferences, apply before first paint and synchronize appearance across tabs.
+- Theme application surfaces, dialogs, status colors and SVG chart palettes while retaining neutral image backgrounds.
+
 ## 0.10.1
 
 - Recognize confirmed stacked LIGHT masters as completed processing and turn existing-output Todo suggestions into explicit session-assignment tasks.
