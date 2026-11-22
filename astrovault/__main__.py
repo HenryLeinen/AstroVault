@@ -181,8 +181,8 @@ def make_handler(catalog, allowed_hosts=()):
 
 def main():
     parser=argparse.ArgumentParser(description='AstroVault local astrophotography web catalog')
-    parser.add_argument('--host','--bind',default=os.environ.get('ASTROVAULT_HOST','127.0.0.1'),
-                        help='Listen address (default: ASTROVAULT_HOST or 127.0.0.1; use 0.0.0.0 for LAN IPv4)')
+    parser.add_argument('--host','--bind',default=os.environ.get('ASTROVAULT_HOST','0.0.0.0'),
+                        help='Listen address (default: ASTROVAULT_HOST or 0.0.0.0, all IPv4 interfaces; use 127.0.0.1 for this computer only)')
     parser.add_argument('--allowed-host',action='append',default=[],metavar='HOSTNAME',
                         help='Additional HTTP hostname, without scheme or port; repeat for aliases')
     parser.add_argument('--port',type=int,default=8787)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.11.1
+
+- Listen on all IPv4 interfaces (`0.0.0.0`) by default so the UI is reachable on the LAN; use `--host 127.0.0.1` or `ASTROVAULT_HOST=127.0.0.1` for loopback-only operation.
+
 ## 0.11.0
 
 - Add configurable Dark, Light and Follow system appearance in Settings & import.
