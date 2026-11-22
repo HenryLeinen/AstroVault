@@ -111,7 +111,7 @@ class BindTests(unittest.TestCase):
 
     def test_cli_and_environment_bind_address(self):
         with tempfile.TemporaryDirectory() as folder:
-            for cli, env, expected in [([],{},'127.0.0.1'),([],{'ASTROVAULT_HOST':'0.0.0.0'},'0.0.0.0'),
+            for cli, env, expected in [([],{},'0.0.0.0'),([],{'ASTROVAULT_HOST':'127.0.0.1'},'127.0.0.1'),
                                         (['--host','192.168.1.20'],{'ASTROVAULT_HOST':'0.0.0.0'},'192.168.1.20')]:
                 with self.subTest(expected=expected),patch.dict(os.environ,env),patch('sys.argv',['astrovault','--db',folder+'/db']+cli),patch('astrovault.__main__.ThreadingHTTPServer') as factory,patch('builtins.print'):
                     factory.return_value.serve_forever.side_effect=KeyboardInterrupt

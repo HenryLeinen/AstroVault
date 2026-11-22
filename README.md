@@ -17,16 +17,17 @@ bash start.sh
 
 The first launch downloads NumPy, Pillow, Astropy, the XISF decoder (with LZ4/Zstandard support), tifffile and imagecodecs. The launcher also installs new requirements when upgrading an existing environment. If Linux reports missing venv support, run `sudo apt install python3-venv` and retry. No administrator rights are used by the launcher itself. Later launches reuse the environment.
 
-Open **http://127.0.0.1:8787** in a browser on that computer. In **Settings & import**, register an image directory, then select **Scan archive**. Create optical trains, assign them to processed/master images in **Image catalog**, and assign raw-light sessions in **Sessions & campaigns**. Source paths are paths on the server, not browser upload paths.
+Open **http://127.0.0.1:8787** in a browser on that computer, or **http://<server-LAN-IP>:8787** from another computer on your network. In **Settings & import**, register an image directory, then select **Scan archive**. Create optical trains, assign them to processed/master images in **Image catalog**, and assign raw-light sessions in **Sessions & campaigns**. Source paths are paths on the server, not browser upload paths.
 
-The default listen address is `127.0.0.1`. To open the UI from another computer on your trusted LAN:
+The default listen address is `0.0.0.0`, so the UI is reachable from other computers on your LAN. To restrict it to this computer or to one interface:
 
 ```bash
-bash start.sh --host 0.0.0.0 --port 8787
+# This computer only (loopback):
+bash start.sh --host 127.0.0.1 --port 8787
 # Or bind to one interface only:
 bash start.sh --host 192.168.1.20 --port 8787
 # Environment alternative:
-ASTROVAULT_HOST=0.0.0.0 bash start.sh
+ASTROVAULT_HOST=127.0.0.1 bash start.sh
 ```
 
 Use `http://<server-LAN-IP>:8787` in the client browser. `--bind` is an alias for `--host`; command-line values override the environment. IPv6 addresses are supported, for example `--host ::1` and browser URL `http://[::1]:8787`. `--host ::` listens on IPv6 interfaces (IPv4 availability depends on Linux configuration). The chosen bind address applies after restarting the server.

@@ -84,7 +84,7 @@ Monthly totals and target cells share the same eligible RAW LIGHT population and
 
 As of v0.6, additive `calibration_meta` stores master-classification source and inference status. A reader revision forces one metadata rescan without replacing frame IDs or links. The underlying catalog retains all stages; as of v0.9 the calibration view is strictly limited to calibration masters. Inference does not establish processing lineage.
 
-HTTP binding is configured at startup with `--host`/`--bind` or ASTROVAULT_HOST (loopback default). Host validation accepts local destination addresses, machine names and explicit `--allowed-host` aliases at the actual listening port; same-origin JSON mutation checks remain enabled. IPv6 uses an AF_INET6 server. LAN operation has no authentication and assumes trusted clients.
+HTTP binding is configured at startup with `--host`/`--bind` or ASTROVAULT_HOST (default `0.0.0.0`, all IPv4 interfaces; `127.0.0.1` restricts to loopback). Host validation accepts local destination addresses, machine names and explicit `--allowed-host` aliases at the actual listening port; same-origin JSON mutation checks remain enabled. IPv6 uses an AF_INET6 server. LAN operation has no authentication and assumes trusted clients.
 
 
 As of v0.6.1, `static/target-model.js` filters targets by actual present/error-free RAW LIGHT frame UTC dates. Inclusive bounds and equipment matching operate on the same acquisition subset. Period summaries are view-local and preserve catalog totals and cover preferences. The browser needs no new API or metadata rescan.
