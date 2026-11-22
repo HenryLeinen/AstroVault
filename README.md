@@ -1,6 +1,6 @@
 # AstroVault
 
-A local Linux web application for cataloging astrophotography acquisitions, calibration assets and processed images. Version **0.11.0** adds interactive session/campaign quality thresholds, linked rejected-frame charts and saved LIGHT selections for stacking. The gallery, processed-image catalog, calibration-master library, multi-folder import, Todo, slideshow and archive statistics are retained.
+A local Linux web application for cataloging astrophotography acquisitions, calibration assets and processed images. Version **0.11.1** listens on all IPv4 interfaces by default so the UI is reachable on your LAN. Version 0.11.0 adds interactive session/campaign quality thresholds, linked rejected-frame charts and saved LIGHT selections for stacking. The gallery, processed-image catalog, calibration-master library, multi-folder import, Todo, slideshow and archive statistics are retained.
 
 Python **3.11 or newer** is required. The launcher installs dependencies into an isolated virtual environment. Original images are indexed in place and never moved, renamed, deleted or written by AstroVault.
 
