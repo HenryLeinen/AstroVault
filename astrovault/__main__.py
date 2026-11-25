@@ -30,8 +30,13 @@ def make_handler(catalog, allowed_hosts=()):
             self.send_header('X-Content-Type-Options','nosniff')
             self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
             self.send_header('Cache-Control','no-store')
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+                # The browser closed the connection (reload, navigation); nothing left to answer.
+                self.close_connection=True
+                self.log_message('client closed the connection before %s finished (%d bytes)',self.path,len(body))
         def allowed_host(self):
             hosts = self.headers.get_all('Host', [])
             if len(hosts) != 1:
@@ -64,7 +69,12 @@ def make_handler(catalog, allowed_hosts=()):
                     query=parse_qs(url.query)
                     return self.respond(200,browse_folders(query.get('path',[None])[0],query.get('q',[''])[0],int(query.get('page',['0'])[0])))
                 if url.path=='/api/catalog':
-                    return self.respond(200,catalog.snapshot())
+                    # Full raw headers are fetched per image (/api/frame-header); they dominate response size.
+                    snapshot=catalog.snapshot()
+                    snapshot['frames']=[{k:v for k,v in f.items() if k!='raw'} for f in snapshot['frames']]
+                    return self.respond(200,snapshot)
+                if url.path=='/api/frame-header':
+                    return self.respond(200,catalog.frame_header(int(parse_qs(url.query)['id'][0])))
                 if url.path=='/api/assets':
                     return self.respond(200,catalog.asset_library())
                 if url.path=='/api/todos':
@@ -99,7 +109,7 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,payload,'image/jpeg')
                 if url.path=='/api/candidates':
                     return self.respond(200,catalog.candidates(int(parse_qs(url.query)['id'][0])))
-                assets={'/theme.js':'theme.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
+                assets={'/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
                 if url.path not in assets:
                     return self.respond(404,{'error':'Not found'})
                 name=assets[url.path]

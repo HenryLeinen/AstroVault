@@ -2,7 +2,7 @@
 'use strict';
 const CALIBRATION=['DARK','FLAT','BIAS','DARKFLAT'];
 const extension=f=>String(f.path||'').split('.').pop().toLowerCase();
-const format=f=>({xisf:'XISF',png:'PNG',jpg:'JPG',jpeg:'JPEG',tif:'TIFF',tiff:'TIFF'}[extension(f)]||'');
+const format=f=>({xisf:'XISF',png:'PNG',jpg:'JPG',jpeg:'JPEG',gif:'GIF',tif:'TIFF',tiff:'TIFF'}[extension(f)]||'');
 const master=f=>f.stage==='MASTER'&&CALIBRATION.includes(f.kind);
 const processed=f=>['MASTER','PROCESSED'].includes(f.stage)&&Boolean(format(f));
 function select(rows,calibration,filters={}){

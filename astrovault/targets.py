@@ -3,7 +3,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-RASTER = {'.png','.jpg','.jpeg','.tif','.tiff'}
+RASTER = {'.png','.jpg','.jpeg','.gif','.tif','.tiff'}
 
 def words(value):
     value = unicodedata.normalize('NFKC', str(value)).casefold()

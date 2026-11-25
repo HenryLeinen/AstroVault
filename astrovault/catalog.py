@@ -11,10 +11,12 @@ from .targets import processed_target, processed_order
 from .quality import METRICS, METADATA_REVISION, enrich
 from .monthly import aggregate as monthly_summary
 from .equipment import detected, signature
+from .sessions import associate, compatibility
+from .coordinates import reference_positions, suggest, separation
 
 DEFAULTS = {'timezone':'Europe/Berlin', 'night_boundary_hour':12, 'campaign_gap_days':1,
-            'temperature_tolerance':2.0, 'calibration_age_days':90}
-FIELDS = 'path image_index image_name kind stage target observed night exposure camera telescope filter gain offset binx biny width height temperature readmode hfr fwhm eccentricity stars guiding_rms metric_meta calibration_meta train_id raw'.split()
+            'temperature_tolerance':2.0, 'calibration_age_days':90, 'coordinate_match_degrees':1.0}
+FIELDS = 'path image_index image_name kind stage target observed night exposure camera telescope filter gain offset binx biny width height temperature readmode hfr fwhm eccentricity stars guiding_rms metric_meta calibration_meta ra dec coordinate_source train_id raw'.split()
 
 class Catalog:
     def __init__(self, db):
@@ -45,6 +47,9 @@ class Catalog:
                 c.execute("ALTER TABLE frames ADD COLUMN metric_meta TEXT NOT NULL DEFAULT '{}'")
             if 'calibration_meta' not in {r[1] for r in c.execute('PRAGMA table_info(frames)')}:
                 c.execute("ALTER TABLE frames ADD COLUMN calibration_meta TEXT NOT NULL DEFAULT '{}'")
+            columns={r[1] for r in c.execute('PRAGMA table_info(frames)')}
+            for name,kind in (('ra','REAL'),('dec','REAL'),('coordinate_source','TEXT')):
+                if name not in columns:c.execute(f'ALTER TABLE frames ADD COLUMN {name} {kind}')
             from .selection import initialize as initialize_selection
             initialize_selection(c)
             c.execute('CREATE TABLE IF NOT EXISTS session_processing(session TEXT,output_id INTEGER REFERENCES frames(id),reviewed_ids TEXT NOT NULL,input_ids TEXT NOT NULL,PRIMARY KEY(session,output_id))')
@@ -53,6 +58,7 @@ class Catalog:
             c.execute('CREATE TABLE IF NOT EXISTS quality_exports(path TEXT PRIMARY KEY)')
             c.execute("CREATE TABLE IF NOT EXISTS todo_state(key TEXT PRIMARY KEY,status TEXT NOT NULL,notes TEXT NOT NULL,task TEXT NOT NULL)")
             c.execute("CREATE TABLE IF NOT EXISTS todo_preferences(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL)")
+            c.execute('CREATE TABLE IF NOT EXISTS stack_logs(path TEXT PRIMARY KEY, mtime INTEGER NOT NULL, size INTEGER NOT NULL, data TEXT NOT NULL)')
             c.execute('CREATE TABLE IF NOT EXISTS train_defaults(signature TEXT PRIMARY KEY, train_id INTEGER NOT NULL REFERENCES trains(id))')
             revision=c.execute("SELECT value FROM catalog_meta WHERE key='metadata_revision'").fetchone()
             if revision is None or revision[0]!=METADATA_REVISION:
@@ -99,7 +105,7 @@ class Catalog:
         return c
     def settings(self):
         with self.connect() as c:
-            return json.loads(c.execute('SELECT value FROM settings').fetchone()[0])
+            return DEFAULTS|json.loads(c.execute('SELECT value FROM settings').fetchone()[0])
     def configure(self, data):
         from zoneinfo import ZoneInfo
         s = self.settings()
@@ -108,7 +114,7 @@ class Catalog:
         old_settings = dict(s)
         s.update(data)
         ZoneInfo(s['timezone'])
-        for k, low, high in [('night_boundary_hour',0,23),('campaign_gap_days',1,365),('calibration_age_days',1,3650),('temperature_tolerance',0,20)]:
+        for k, low, high in [('night_boundary_hour',0,23),('campaign_gap_days',1,365),('calibration_age_days',1,3650),('temperature_tolerance',0,20),('coordinate_match_degrees',0.05,10)]:
             if type(s[k]) not in (int,float) or not low <= s[k] <= high:
                 raise ValueError('Invalid setting: '+k)
         if not isinstance(s['night_boundary_hour'], int) or not isinstance(s['campaign_gap_days'],int):
@@ -172,13 +178,13 @@ class Catalog:
         settings = self.settings()
         started = time.monotonic()
         result = {'indexed':0, 'indexed_records':0, 'unchanged':0, 'errors':[], 'offline_roots':[]}
-        files, online, seen = [], [], set()
+        files, online, seen, logs = [], [], set(), set()
         quality_paths=set(self.quality_exports())
         processed = 0
-        def emit(phase, current=None):
+        def emit(phase, current=None, done=None, total=None):
             if progress:
-                progress({'phase':phase, 'discovered':len(files), 'total':None if phase=='discovering' else len(files),
-                          'processed':processed, 'indexed':result['indexed'], 'indexed_records':result['indexed_records'],
+                progress({'phase':phase, 'discovered':len(files), 'total':None if phase=='discovering' else len(files) if total is None else total,
+                          'processed':processed if done is None else done, 'indexed':result['indexed'], 'indexed_records':result['indexed_records'],
                           'unchanged':result['unchanged'], 'error_count':len(result['errors']), 'current':current,
                           'elapsed_seconds':round(time.monotonic()-started,1)})
         emit('discovering')
@@ -196,6 +202,12 @@ class Catalog:
                     suffix=p.suffix.lower()
                     if suffix=='.csv' or (suffix=='.json' and any(part in p.stem.casefold() for part in ('imagemetadata','imagehistory'))):
                         if p.resolve().is_relative_to(base):quality_paths.add(str(p.resolve()))
+                    if suffix=='.log':
+                        try:
+                            resolved=p.resolve()
+                            if resolved.is_relative_to(base):logs.add(resolved)
+                        except OSError:pass
+                        continue
                     if suffix not in SUPPORTED:continue
                     try:
                         resolved = str(p.resolve())
@@ -207,14 +219,21 @@ class Catalog:
                         result['errors'].append({'path':str(p), 'error':str(error)})
                 emit('discovering', directory)
         emit('indexing')
-        for p in files:
-            resolved = str(p)
-            emit('indexing', resolved)
-            try:
-                stat = p.stat()
-                side = Path(str(p)+'.json')
-                mtime = max(stat.st_mtime_ns, side.stat().st_mtime_ns if side.exists() else 0)
-                with self.connect() as c:
+        # One connection; commit in batches. Committing every file made disk syncs dominate scan time.
+        c = self.connect()
+        pending, last_commit = 0, time.monotonic()
+        try:
+            for p in files:
+                resolved = str(p)
+                emit('indexing', resolved)
+                if not c.in_transaction:
+                    c.execute('BEGIN')
+                # Per-file savepoint: a failing file rolls back only its own partial changes.
+                c.execute('SAVEPOINT scan_file')
+                try:
+                    stat = p.stat()
+                    side = Path(str(p)+'.json')
+                    mtime = max(stat.st_mtime_ns, side.stat().st_mtime_ns if side.exists() else 0)
                     old = c.execute('SELECT * FROM frames WHERE path=? ORDER BY image_index', (resolved,)).fetchall()
                     current = [r for r in old if r['mtime'] is not None and r['mtime'] >= 0]
                     unchanged = current and all(r['mtime']==mtime and r['size']==stat.st_size and not r['scan_error'] for r in current)
@@ -236,27 +255,77 @@ class Catalog:
                             c.execute(sql, values)
                         result['indexed'] += 1
                         result['indexed_records'] += len(records)
-            except Exception as error:
-                result['errors'].append({'path':resolved, 'error':str(error)})
-                with self.connect() as c:
+                    c.execute('RELEASE scan_file')
+                except Exception as error:
+                    c.execute('ROLLBACK TO scan_file')
+                    c.execute('RELEASE scan_file')
+                    result['errors'].append({'path':resolved, 'error':str(error)})
                     c.execute('UPDATE frames SET scan_error=? WHERE path=?', (str(error),resolved))
-            processed += 1
-            emit('indexing', resolved)
-        emit('checking')
+                processed += 1
+                pending += 1
+                if pending >= 250 or time.monotonic()-last_commit > 2:
+                    c.commit()
+                    pending, last_commit = 0, time.monotonic()
+                emit('indexing', resolved)
+            c.commit()
+        finally:
+            c.close()
         with self.connect() as c:
-            for row in c.execute('SELECT id,path FROM frames').fetchall():
+            rows=c.execute('SELECT id,path FROM frames').fetchall()
+            emit('checking',None,0,len(rows))
+            for number,row in enumerate(rows,1):
                 if any(Path(row['path']).is_relative_to(base) for base in online) and not Path(row['path']).is_file():
                     c.execute('UPDATE frames SET present=0 WHERE id=?', (row['id'],))
+                if number%500==0:emit('checking',row['path'],number,len(rows))
+        emit('logs',None,0,len(logs))
+        result['stack_logs']=self._index_logs(logs,online,result['errors'],lambda path,done:emit('logs',path,done,len(logs)))
         emit('quality')
         result['quality']=enrich(self,quality_paths,progress=lambda path:emit('quality',path))
         result['errors'].extend(result['quality']['errors'])
+        emit('finishing',None,0,None)
         result['default_train_assignments']=self.apply_train_defaults()
         emit('complete')
         return result
+    def _index_logs(self,paths,online,errors,progress):
+        from .wbpp import is_log, parse
+        report={'logs':0,'parsed':0}
+        with self.connect() as c:
+            known={r['path']:r for r in c.execute('SELECT path,mtime,size,data FROM stack_logs')}
+            for done,path in enumerate(sorted(paths),1):
+                key=str(path)
+                if done%25==0:progress(key,done)
+                try:
+                    stat=path.stat()
+                    old=known.get(key)
+                    if old and old['mtime']==stat.st_mtime_ns and old['size']==stat.st_size:
+                        report['logs']+=old['data']!='null';continue
+                    # Non-WBPP logs are remembered as null so they are not re-read every scan.
+                    wbpp=is_log(path)
+                    if wbpp:progress(key,done)
+                    c.execute('INSERT INTO stack_logs VALUES(?,?,?,?) ON CONFLICT(path) DO UPDATE SET mtime=excluded.mtime,size=excluded.size,data=excluded.data',
+                              (key,stat.st_mtime_ns,stat.st_size,json.dumps(parse(path) if wbpp else None)))
+                    if wbpp:report['logs']+=1;report['parsed']+=1
+                except (OSError,ValueError) as error:
+                    errors.append({'path':key,'error':'WBPP log: '+str(error)})
+            current={str(p) for p in paths}
+            for key in known:
+                if key not in current and any(Path(key).is_relative_to(base) for base in online):
+                    c.execute('DELETE FROM stack_logs WHERE path=?',(key,))
+        return report
+    def stack_logs(self):
+        roots=[Path(r) for r in self.roots()]
+        with self.connect() as c:
+            rows=c.execute("SELECT path,data FROM stack_logs WHERE data!='null' ORDER BY path").fetchall()
+        return [{'path':r['path']}|json.loads(r['data']) for r in rows if any(Path(r['path']).is_relative_to(base) for base in roots)]
     def frames(self):
         with self.connect() as c:
             overrides={r['frame_id']:dict(r) for r in c.execute('SELECT * FROM frame_classifications')}
             return [dict(r)|{key:json.loads(r[key] or '{}') for key in ('metric_meta','calibration_meta')}|({'kind':overrides[r['id']]['kind'],'stage':overrides[r['id']]['stage'],'classification_override':True} if r['id'] in overrides else {}) for r in c.execute('SELECT frames.*, trains.name AS train_name FROM frames LEFT JOIN trains ON trains.id=frames.train_id WHERE frames.unregistered=0 ORDER BY observed DESC,path,image_index')]
+    def frame_header(self,frame_id):
+        with self.connect() as c:
+            row=c.execute('SELECT id,raw FROM frames WHERE id=? AND unregistered=0',(frame_id,)).fetchone()
+        if row is None:raise ValueError('Unknown frame')
+        return {'id':row['id'],'raw':json.loads(row['raw'] or '{}')}
     def trains(self):
         with self.connect() as c:
             return [dict(r) | {'components':json.loads(r['components'])} for r in c.execute('SELECT * FROM trains')]
@@ -378,33 +447,7 @@ class Catalog:
         for r in rows:
             if r['kind'] not in {'FLAT','DARK','BIAS'} or not r['present'] or r['scan_error']:
                 continue
-            reasons, missing, conflicts = [],[],[]
-            if r.get('calibration_meta',{}).get('inferred'):
-                missing.append('inferred master classification (manual review)')
-            def match(key,tolerance=0):
-                a,b=light[key],r[key]
-                if a is None or b is None or a=='' or b=='':
-                    missing.append(key)
-                elif (abs(a-b)<=tolerance if isinstance(a,(int,float)) and isinstance(b,(int,float)) else a==b):
-                    reasons.append(key)
-                else:
-                    conflicts.append(key)
-            for key in ['camera','gain','offset','binx','biny','width','height','readmode']:
-                match(key)
-            if r['kind']=='DARK':
-                match('exposure',0.001)
-                match('temperature',s['temperature_tolerance'])
-            if r['kind']=='FLAT':
-                match('filter')
-                match('train_id')
-                # Even an identical named train cannot prove unchanged dust or rotation.
-                missing.append('unchanged dust pattern / camera rotation (manual review)')
-            if r['night'] and light['night']:
-                age = abs((date.fromisoformat(r['night'])-date.fromisoformat(light['night'])).days)
-                if age>s['calibration_age_days']:
-                    conflicts.append('age')
-            else:
-                missing.append('date')
+            reasons, missing, conflicts = compatibility(light,r,s)
             if conflicts:
                 continue
             results.append({'id':r['id'],'path':r['path'],'kind':r['kind'],'stage':r['stage'],
@@ -425,11 +468,34 @@ class Catalog:
                 c.execute('INSERT INTO target_covers VALUES(?,?) ON CONFLICT(target) DO UPDATE SET frame_id=excluded.frame_id',(target,frame_id))
         return {'target':target,'preferred_cover_id':frame_id}
 
+    @staticmethod
+    def _coordinate_targets(valid,radius):
+        """Suggest targets for unnamed lights from header pointing; flag named lights pointing elsewhere."""
+        references=reference_positions(valid)
+        if not references:return
+        for r in valid:
+            if r['kind']!='LIGHT' or r['stage'] not in {'RAW','MASTER'} or not r['position']:continue
+            if r['target'] in (None,'','Unassigned'):
+                name,distance,near=suggest(r['position'],references,radius)
+                if name:
+                    r['target']=name
+                    r['target_source']={'source':'coordinates','reference':name,'separation':distance,'position_source':r['position']['source']}
+                elif near:
+                    r['target_source']={'source':'ambiguous coordinates','candidates':near}
+            elif r['target'] in references and separation(r['position'],references[r['target']])>radius:
+                name,distance,_=suggest(r['position'],references,radius)
+                if name and name!=r['target']:
+                    r['target_source']={'source':'coordinate conflict','nearest':name,'separation':distance,
+                                        'own_separation':round(separation(r['position'],references[r['target']]),3)}
     def processing_records(self):
         with self.connect() as c:return [dict(r)|{'reviewed_ids':json.loads(r['reviewed_ids']),'input_ids':json.loads(r['input_ids'])} for r in c.execute('SELECT * FROM session_processing')]
     def snapshot(self):
         rows=self.frames()
+        settings=self.settings()
+        for r in rows:
+            r['position']={'ra':r['ra'],'dec':r['dec'],'source':r['coordinate_source']} if r['ra'] is not None and r['dec'] is not None else None
         valid=[r for r in rows if r['present'] and not r['scan_error']]
+        self._coordinate_targets(valid,settings['coordinate_match_degrees'])
         lights=[r for r in valid if r['kind']=='LIGHT' and r['stage']=='RAW']
         sessions={}
         for r in lights:
@@ -478,9 +544,13 @@ class Catalog:
         from .processing import ancestry
         by_id={r['id']:r for r in rows}
         source_map=ancestry(rows,self.links())
+        references=reference_positions(valid)
         for r in valid:
             names={by_id[i]['target'] for i in source_map.get(r['id'],set()) if by_id[i]['target']!='Unassigned'}
             match = (next(iter(names)),'Confirmed source relationships') if len(names)==1 else processed_target(r|{'stage':'PROCESSED'} if r['stage']=='MASTER' else r,known_names,roots)
+            if not match and r['stage']=='PROCESSED' and r['kind'] not in {'DARK','FLAT','BIAS','DARKFLAT'} and r['position']:
+                name,distance,_=suggest(r['position'],references,settings['coordinate_match_degrees'])
+                if name:match=(name,f'coordinates ({distance:.2f}° from target centre)')
             if match:
                 name,reason = match
                 r['display_target'],r['target_association'] = name,reason
@@ -514,7 +584,9 @@ class Catalog:
                 campaigns.append({'target':target,'first':group[0],'last':group[-1],'nights':len(group),
                                   'sessions':len(members),'exposure':sum(x['exposure'] for x in members),
                                   'frame_ids':[i for member in members for i in member['frame_ids']]})
-        return {'equipment':detected(rows,self.trains(),self.train_defaults()),'quality_exports':self.quality_exports(),'settings':self.settings(),'roots':self.roots(),'trains':self.trains(),'frames':rows,'links':self.links(),'processing_records':self.processing_records(),
+        members=lambda c:[x for x in sess if x['target']==c['target'] and c['first']<=x['night']<=c['last']]
+        evidence=associate(rows,sess,campaigns,self.links(),self.stack_logs(),settings,self.roots(),source_map,members)
+        return {'stack_logs':evidence['logs'],'equipment':detected(rows,self.trains(),self.train_defaults()),'quality_exports':self.quality_exports(),'settings':self.settings(),'roots':self.roots(),'trains':self.trains(),'frames':rows,'links':self.links(),'processing_records':self.processing_records(),
                 'targets':list(targets.values()),'sessions':sorted(sess,key=lambda x:x['night'],reverse=True),'campaigns':campaigns,
                 'stats':{'exposure':sum(r['exposure'] or 0 for r in lights),'raw_lights':len(lights),'sessions':len(sess),
                          'nights':len({r['night'] for r in lights if r['night']}),'targets':len(targets),'years':years,'monthly':monthly_summary(lights),

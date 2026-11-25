@@ -34,3 +34,38 @@ def classify(path, header, kind, stage):
     elif compact(path.parent.name) in {'master', 'masters', 'masterframes', 'mastercalibration', 'stackedcalibration'}:
         info = {'source':'Immediate master-calibration folder', 'inferred':True}
     return kind, 'MASTER' if info else stage, info
+
+# WBPP/PixInsight intermediate light products. Folder names are those WBPP writes
+# below its output directory; filename suffixes are its post-processing chain.
+INTERMEDIATE_FOLDERS = {'calibrated', 'cosmetized', 'debayered', 'registered', 'measured', 'approved',
+                        'trimmed', 'normalized', 'fastintegration', 'drizzled', 'aligned'}
+INTERMEDIATE_SUFFIX = re.compile(r'(?:_(?:c|cc|d|a|r|n|w))+$', re.IGNORECASE)
+PROCESSED_FOLDERS = {'processed', 'processing', 'final', 'finals', 'finished', 'export', 'exports',
+                     'results', 'edit', 'edits', 'published'}
+
+def raw_stem(stem):
+    """Original acquisition stem for a WBPP intermediate name (M31_0001_c_cc_r -> M31_0001)."""
+    return INTERMEDIATE_SUFFIX.sub('', stem)
+
+def classify_light(path, header, kind, stage):
+    """Separate pipeline intermediates and processed XISF results from acquisitions.
+
+    Returns (stage, info) where info is empty when the detected stage is unchanged.
+    An explicit AVSTAGE always wins.
+    """
+    if header.get('AVSTAGE') not in (None, '') or kind not in {'LIGHT', 'UNKNOWN'}:
+        return stage, {}
+    suffix = path.suffix.lower()
+    folders = [p.name.casefold().replace(' ', '') for p in list(path.parents)[:4]]
+    if kind == 'LIGHT' and stage == 'RAW' and suffix in {'.xisf', '.fits', '.fit', '.fts'}:
+        if folders and folders[0] in INTERMEDIATE_FOLDERS:
+            return 'INTERMEDIATE', {'source': 'WBPP intermediate folder “'+path.parent.name+'”', 'inferred': True}
+        if suffix == '.xisf' and INTERMEDIATE_SUFFIX.search(path.stem) and re.search(r'_(?:c|r)$', path.stem, re.IGNORECASE):
+            return 'INTERMEDIATE', {'source': 'Calibrated/registered filename suffix', 'inferred': True}
+    if kind == 'UNKNOWN' and stage == 'RAW' and suffix == '.xisf':
+        # Acquisition software records a frame type; an XISF without one is a working/processed image.
+        return 'PROCESSED', {'source': 'XISF without acquisition frame type', 'inferred': True}
+    if kind == 'LIGHT' and stage == 'MASTER' and not path.stem.casefold().startswith('master') \
+            and (not folders or folders[0] != 'master') and any(f in PROCESSED_FOLDERS for f in folders):
+        return 'PROCESSED', {'source': 'Stacked light in a processing folder', 'inferred': True}
+    return stage, {}

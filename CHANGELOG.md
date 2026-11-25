@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Show session and campaign contents in Sessions & campaigns: calibration per filter (flats) and exposure (darks), stacked images, processed images and WBPP logs, each with an evidence level (confirmed, documented, automatic match, ambiguous, missing) and a list of open questions.
+- Read PixInsight WBPP logs during scans. Referenced frames are matched to indexed files even when the log was written on another machine (Windows drive letters, other mount points) or names calibrated/registered intermediates.
+- Determine the input frames of each stacked light from confirmed relationships, the WBPP log or WBPP intermediate files, and report its real integration time, checked against `NCOMBINE`. Without identified inputs, the integration is estimated from `NCOMBINE × EXPTIME` and labelled as an estimate.
+- Flag several stacked images for the same filter in a session or campaign.
+- Assign lights without an `OBJECT` name to an archive target from recorded coordinates (`RA`/`DEC`, `OBJCTRA`/`OBJCTDEC`, WCS, XISF `Observation:Center`); ambiguous or conflicting pointings are flagged. The radius is configurable in Settings (default 1°).
+- Classify WBPP calibrated/registered frames as `INTERMEDIATE`, so they no longer count as raw acquisitions; classify XISF images without a frame type as processed; catalog GIF images.
+- Scans are much faster: metadata is committed in batches (every 250 files or 2 s) instead of after every file; a broken file still affects only itself. 6,000 small FITS files: ~80 s → ~3 s.
+- Scan progress is shown immediately on page load, with counts for the missing-file check and WBPP log phases and a final "Applying optical-train defaults" phase; a "Loading catalog…" indicator with elapsed time covers catalog building. The catalog is no longer fetched twice on every page load.
+- The catalog response omits full raw headers (fetched per image via `/api/frame-header`) and keeps session calibration summaries compact.
+- A browser that disconnects during a response is logged in one line instead of causing a second exception.
+- One metadata rescan is required (reader revision change).
+
 ## 0.11.1
 
 - Listen on all IPv4 interfaces (`0.0.0.0`) by default so the UI is reachable on the LAN; use `--host 127.0.0.1` or `ASTROVAULT_HOST=127.0.0.1` for loopback-only operation.
