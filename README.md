@@ -6,6 +6,21 @@ Python **3.11 or newer** is required. The launcher installs dependencies into an
 
 Project resources: [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [licensing status](docs/licensing.md).
 
+## Screenshots
+
+![Overview: total integration, targets, sessions and acquisition quality](docs/screenshots/overview.png)
+
+| | |
+|---|---|
+| ![Target explorer with processed covers](docs/screenshots/targets.jpg) | ![Session contents with calibration, stacks and open questions](docs/screenshots/sessions.png) |
+| **Targets**: processed covers, integration, sessions and filters per object. | **Sessions & campaigns**: calibration, stacks and processed images per night, with open questions. |
+| ![Session contents dialog with calibration evidence](docs/screenshots/session-contents.png) | ![Stacked images with real integration time from the WBPP log](docs/screenshots/stack-integration.png) |
+| **Session contents**: each calibration frame with its evidence (documented by the WBPP log, automatic match, ambiguous). | **Stacked images**: input frames and real integration time from the WBPP log, cross-checked with `NCOMBINE`. |
+| ![HFR and guiding RMS time series for a campaign](docs/screenshots/statistics.png) | |
+| **Statistics**: per-frame HFR, guiding and other measurements for sessions and campaigns. | |
+
+The screenshots use a generated demo archive; the target images are synthetic renderings, not real astrophotographs.
+
 ## Start on Linux
 
 Clone this repository or extract a source download, then open a terminal in the `AstroVault` directory:

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Crop and drizzle variants of a stacked light (for example `masterLight_…_autocrop.xisf`) inherit the input frames of the master whose name they extend, so they appear in their sessions, report a real integration time and trigger the multiple-stacks warning.
+- Sort stacked images in session contents by filter and name.
+- Add README screenshots.
+
 ## 0.12.0
 
 - Show session and campaign contents in Sessions & campaigns: calibration per filter (flats) and exposure (darks), stacked images, processed images and WBPP logs, each with an evidence level (confirmed, documented, automatic match, ambiguous, missing) and a list of open questions.
