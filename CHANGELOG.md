@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.1
 
 - Crop and drizzle variants of a stacked light (for example `masterLight_…_autocrop.xisf`) inherit the input frames of the master whose name they extend, so they appear in their sessions, report a real integration time and trigger the multiple-stacks warning.
 - Sort stacked images in session contents by filter and name.
