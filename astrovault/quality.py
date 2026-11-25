@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-METADATA_REVISION = 'quality-calibration-2'
+METADATA_REVISION = 'sessions-association-1'
 METRICS = {
     'hfr':['HFRPixels','HFRPixel','HFRPix','HFR'],
     'fwhm':['FWHMPixels','FWHMPixel','FWHMPix','FWHM'],

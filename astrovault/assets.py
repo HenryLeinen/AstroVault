@@ -5,7 +5,7 @@ from .archive import session_ref
 from .duplicates import CALIBRATION_KINDS, candidate_groups
 from .tasks import key, fingerprint
 
-PROCESSED_FORMATS = {'.xisf', '.png', '.jpg', '.jpeg', '.tif', '.tiff'}
+PROCESSED_FORMATS = {'.xisf', '.png', '.jpg', '.jpeg', '.gif', '.tif', '.tiff'}
 
 
 def is_master(frame):

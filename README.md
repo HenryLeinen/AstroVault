@@ -1,6 +1,6 @@
 # AstroVault
 
-A local Linux web application for cataloging astrophotography acquisitions, calibration assets and processed images. Version **0.11.1** listens on all IPv4 interfaces by default so the UI is reachable on your LAN. Version 0.11.0 adds interactive session/campaign quality thresholds, linked rejected-frame charts and saved LIGHT selections for stacking. The gallery, processed-image catalog, calibration-master library, multi-folder import, Todo, slideshow and archive statistics are retained.
+A local Linux web application for cataloging astrophotography acquisitions, calibration assets and processed images. Version **0.12.0** shows what belongs to each session and campaign (calibration, stacked and processed images, WBPP logs) with clear evidence levels, reads PixInsight WBPP logs to report the real integration time of stacked images, assigns unnamed lights to targets by coordinates and scans much faster with visible progress. Version 0.11.1 listens on all IPv4 interfaces by default so the UI is reachable on your LAN. Version 0.11.0 adds interactive session/campaign quality thresholds, linked rejected-frame charts and saved LIGHT selections for stacking. The gallery, processed-image catalog, calibration-master library, multi-folder import, Todo, slideshow and archive statistics are retained.
 
 Python **3.11 or newer** is required. The launcher installs dependencies into an isolated virtual environment. Original images are indexed in place and never moved, renamed, deleted or written by AstroVault.
 
@@ -52,6 +52,8 @@ The second command scans registered roots once and exits. Avoid starting it whil
 3. Run `bash start.sh` from the new `AstroVault` directory. The default database location is unchanged, so registered roots, optical trains and relationships are retained. If you previously used `--db`, pass exactly the same path again.
 4. Select **Scan archive** once to reindex XISF containers and retry files that failed previously.
 
+**Upgrades to 0.12.0:** run **Scan archive** once. A reader revision change reclassifies WBPP intermediate frames (no longer counted as raw lights) and processed XISF files, records coordinates and indexes GIF images and WBPP logs. Existing assignments, links and cover choices are retained.
+
 **All upgrades to 0.6.0:** run **Scan archive** once to recognize previously cached stacked calibration files. Existing records, cover choices, equipment assignments and manual links are retained. The new reader revision automatically schedules unchanged images for metadata re-reading on that first scan. Further scans are incremental.
 
 When upgrading from version 0.1, the first launch migrates the per-file catalog to `(physical path, image index)`. Existing frame IDs become index 0 and retain their equipment assignments and links. Before migrating a populated database, AstroVault saves `catalog.sqlite3.pre-v0.2.sqlite3` beside it (or your custom database filename plus that suffix). The upgrade is transactional. Newly discovered additional images need their own train assignments. A file whose image order changes is identified by index; content-based identity/reconciliation is not implemented.
@@ -63,11 +65,11 @@ When upgrading from version 0.1, the first launch migrates the per-file catalog 
 - Recursive, background, incremental metadata scans of registered roots. FITS (`.fits`, `.fit`, `.fts`) primary headers and multi-image XISF FITS keywords are read without decoding image pixels.
 - Persistent per-target cover preferences with a visual chooser and an automatic-selection option. Choices survive rescans and restarts, are used on target cards and session target thumbnails, and never point to raw/calibration frames.
 - Compact target/session/campaign combo boxes with Add session, Add campaign sessions, removable session chips and Clear set. Campaign additions deduplicate existing sessions; selection uses target/night/train identities instead of transient row indices.
-- Processed-only target cards and target-specific processed galleries. Raster PNG/JPG/JPEG/TIF/TIFF assets are preferred over explicitly processed FITS/XISF assets. Targets without a processed match show a placeholder; raw/calibration frames never act as fallback covers. Explicit processed-only objects are listed even without raw acquisitions.
+- Processed-only target cards and target-specific processed galleries. Raster PNG/JPG/JPEG/GIF/TIF/TIFF assets are preferred over explicitly processed FITS/XISF assets. Targets without a processed match show a placeholder; raw/calibration frames never act as fallback covers. Explicit processed-only objects are listed even without raw acquisitions.
 - A searchable, paginated thumbnail gallery, configurable tile sizes, a larger image viewer with keyboard navigation, and metadata links. FITS/XISF previews have auto-stretched and linear display modes.
 - On-demand JPEG previews cached outside the source directories. FITS primary images, gray/RGB XISF images (including compressed/shuffled data), TIFF, PNG and JPEG are supported.
 - Live progress: indeterminate folder discovery followed by file counts/percentage, current path, elapsed time, indexed/unchanged/error counts and an expandable error report. Scan totals count physical files; a multi-image file can produce several records.
-- TIFF, PNG and JPEG file cataloging as processed assets; adjacent JSON metadata sidecars supply target and provenance details.
+- TIFF, PNG, JPEG and GIF file cataloging as processed assets; adjacent JSON metadata sidecars supply target and provenance details.
 - Frame types: light, dark, flat, bias and dark-flat; stages: raw, master, processed. Original header fields are retained.
 - Nightly target sessions grouped by observing night and equipment. Early-morning exposures default to the previous night using the configurable local noon boundary. UTC acquisition times are retained.
 - Consecutive-night target campaigns, including different optical trains. Target names must currently agree exactly.
@@ -349,3 +351,18 @@ If an XISF/FITS master was scanned as RAW or otherwise misclassified, use **Imag
 Open **Settings & import → Appearance → Theme** and choose **Dark**, **Light** or **Follow system**. Dark is the default. Changes apply immediately to navigation, forms, tables, dialogs, charts and status indicators. The selected appearance is saved in this browser and restored before the first page paint, so different computers/tablets can use their own preference. Follow system responds to device appearance changes; explicit Dark/Light choices stay fixed. Other open tabs on the same origin synchronize the preference. If browser storage is blocked, the current tab can still change themes, but a reload may reset the choice. Image previews keep neutral black mattes and kiosk overlays retain readable text. No catalog rescan or database migration is needed.
 
 The shared palettes live in `astrovault/static/themes.css`; semantic CSS variables also control SVG chart colors. `theme.js` loads before the stylesheets so a saved light preference does not flash the dark palette first. Frontend checks cover preference persistence, system changes, cross-tab updates, unavailable storage and text/chart contrast for both palettes.
+
+### Session contents, WBPP stacks and coordinates (v0.12.0)
+
+**Sessions & campaigns** shows badges for every session and a **Session contents** table; **Contents** and **Campaign contents** open the details. For each session AstroVault lists:
+
+- **Calibration** per filter (flats) and per exposure (darks), with the evidence level: *Confirmed* (your stored links), *Documented* (named in a WBPP log of a stack containing these lights), *Automatic match* (one best candidate by metadata, folder and date), *Ambiguous* (several equally good candidates; choose one with **Assign processing & calibration**) or *Missing*. Bias and dark-flat frames appear when found.
+- **Stacked images** with their identified input frames and **real integration time**. Inputs come from confirmed relationships, the WBPP log or WBPP registered frames on disk. When the input count matches `NCOMBINE`, the integration is the sum of input exposures. Otherwise it is `NCOMBINE × EXPTIME`, marked as an estimate. Several stacks for the same filter are flagged.
+- **Processed images** (JPG, JPEG, PNG, GIF, TIFF, XISF): *Confirmed lineage* when relationships connect them to these lights or their stack; otherwise *Same target*.
+- **WBPP logs** that reference the session's frames, and open questions such as an unknown target or unclear calibration.
+
+WBPP `.log` files are read during scans. Paths are matched to your files even when the log was written on another computer or drive, and `_c`/`_cc`/`_r` intermediate names are traced back to the original frames. Lines that report a frame as rejected or excluded leave that frame out of the stack. The log format differs between WBPP versions; please report logs whose references are not recognized.
+
+Lights without an `OBJECT` name are assigned to a target in your archive when their recorded pointing (`RA`/`DEC`, `OBJCTRA`/`OBJCTDEC`, WCS or XISF `Observation:Center`) lies within **Settings & import → Coordinate match radius** (default 1°) of exactly one target. Close calls and named frames that point at a different target are flagged. Automatic matches are never stored; confirm them with the existing assignment tools.
+
+Scanning commits metadata in batches and shows progress from page load, including the missing-file check and WBPP log phases. While the catalog is built, the page shows **Loading catalog…** with the elapsed time.

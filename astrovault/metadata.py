@@ -8,9 +8,10 @@ from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from .quality import extract
-from .calibration import classify
+from .calibration import classify, classify_light
+from .coordinates import position
 
-SUPPORTED = {'.fits', '.fit', '.fts', '.xisf', '.tif', '.tiff', '.png', '.jpg', '.jpeg'}
+SUPPORTED = {'.fits', '.fit', '.fts', '.xisf', '.tif', '.tiff', '.png', '.jpg', '.jpeg', '.gif'}
 
 def fits_header(path):
     h = {}
@@ -122,9 +123,11 @@ def metadata(path, settings, header=None, image_index=0):
     kind = str(get('IMAGETYP', 'FRAME') or 'UNKNOWN').upper()
     kind = 'DARKFLAT' if ('DARK' in kind and 'FLAT' in kind) else next((x for x in ('BIAS','DARK','FLAT','LIGHT') if x in kind), 'UNKNOWN')
     stage = str(get('AVSTAGE') or ('MASTER' if 'MASTER' in str(get('IMAGETYP','FRAME') or '').upper() else 'RAW' if suffix in {'.fits','.fit','.fts','.xisf'} else 'PROCESSED')).upper()
-    if stage not in {'RAW', 'MASTER', 'PROCESSED'}:
-        raise ValueError('AVSTAGE must be RAW, MASTER, or PROCESSED')
+    if stage not in {'RAW', 'INTERMEDIATE', 'MASTER', 'PROCESSED'}:
+        raise ValueError('AVSTAGE must be RAW, INTERMEDIATE, MASTER, or PROCESSED')
     kind,stage,calibration_meta = classify(path,h,kind,stage)
+    stage,stage_meta = classify_light(path,h,kind,stage)
+    calibration_meta = calibration_meta or stage_meta
     observed = get('DATE-OBS')
     dt = None
     if observed:
@@ -140,6 +143,7 @@ def metadata(path, settings, header=None, image_index=0):
         local = dt.astimezone(ZoneInfo(settings['timezone']))
         night = (local - timedelta(hours=settings['night_boundary_hour'])).date().isoformat()
     quality,metric_meta=extract(h)
+    pointing=position(h) or {}
     return dict(path=str(path.resolve()), image_index=image_index, image_name=str(h.get('AVIMAGENAME') or path.stem), kind=kind, stage=stage,
         target=str(get('OBJECT') or 'Unassigned'), observed=dt.isoformat() if dt else None, night=night,
         exposure=number(get('EXPTIME','EXPOSURE')), camera=get('INSTRUME'), telescope=get('TELESCOP'),
@@ -149,4 +153,5 @@ def metadata(path, settings, header=None, image_index=0):
         temperature=quality['temperature'], readmode=get('READMODE'),
         hfr=quality['hfr'], fwhm=quality['fwhm'], eccentricity=quality['eccentricity'],
         stars=quality['stars'], guiding_rms=quality['guiding_rms'],metric_meta=json.dumps(metric_meta),
+        ra=pointing.get('ra'), dec=pointing.get('dec'), coordinate_source=pointing.get('source'),
         train_id=None, calibration_meta=json.dumps(calibration_meta), raw=json.dumps(h, default=str))
