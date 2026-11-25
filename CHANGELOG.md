@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.12.0
 
 - Show session and campaign contents in Sessions & campaigns: calibration per filter (flats) and exposure (darks), stacked images, processed images and WBPP logs, each with an evidence level (confirmed, documented, automatic match, ambiguous, missing) and a list of open questions.
 - Read PixInsight WBPP logs during scans. Referenced frames are matched to indexed files even when the log was written on another machine (Windows drive letters, other mount points) or names calibrated/registered intermediates.
@@ -12,6 +12,7 @@
 - Scan progress is shown immediately on page load, with counts for the missing-file check and WBPP log phases and a final "Applying optical-train defaults" phase; a "Loading catalog…" indicator with elapsed time covers catalog building. The catalog is no longer fetched twice on every page load.
 - The catalog response omits full raw headers (fetched per image via `/api/frame-header`) and keeps session calibration summaries compact.
 - A browser that disconnects during a response is logged in one line instead of causing a second exception.
+- Show the copyright notice below the AstroVault title.
 - One metadata rescan is required (reader revision change).
 
 ## 0.11.1
