@@ -199,6 +199,18 @@ class SessionContentsTests(unittest.TestCase):
         campaign = next(c for c in self.snapshot['campaigns'] if c['target'] == 'M 31' and c['first'] == '2026-10-30')
         self.assertEqual(campaign['association']['multiple_stacks'], {'L': 2})
 
+    def test_crop_variant_inherits_inputs_of_its_documented_master(self):
+        import shutil
+        shutil.rmtree(self.root / 'M31/WBPP/registered')
+        self.cat.scan()
+        snapshot = self.cat.snapshot()
+        crop = next(f for f in snapshot['frames'] if f['path'].endswith('_mono_autocrop.xisf'))['stack']
+        self.assertEqual(crop['evidence'], 'WBPP log of masterLight_BIN-1_EXPOSURE-300.00s_FILTER-L_mono.xisf')
+        self.assertEqual((crop['input_count'], crop['integration_status'], crop['integration_seconds']), (4, 'measured', 1200))
+        session = next(s for s in snapshot['sessions'] if s['target'] == 'M 31' and s['night'] == '2026-10-30')['association']
+        self.assertEqual(session['multiple_stacks'], {'L': 2})
+        self.assertEqual({s['level'] for s in session['stacks']}, {'documented'})
+
     def test_raw_flats_in_session_folder_are_preferred_over_unrelated_masters(self):
         (self.root / 'M31/WBPP/logs/20261101.log').unlink()
         self.cat.scan()

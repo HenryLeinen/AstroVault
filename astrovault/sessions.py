@@ -105,6 +105,7 @@ class Associator:
                 self.parents.setdefault(link['child_id'], []).append(link)
         self.intermediates = [f for f in self.valid.values() if f['stage'] == 'INTERMEDIATE' and f['kind'] == 'LIGHT']
         self.stacks = {f['id']: self._stack(f) for f in self.valid.values() if f['kind'] == 'LIGHT' and f['stage'] == 'MASTER'}
+        self._inherit_variants()
         self.sets = self._calibration_sets()
 
     # ---- WBPP logs and stacks -------------------------------------------------
@@ -120,12 +121,29 @@ class Associator:
                 'entries': entries, 'mentioned': mentioned,
                 'unresolved': sum(e['how'] == 'missing' for e in entries), 'ambiguous': sum(e['how'] == 'ambiguous' for e in entries)}
 
-    def _stack(self, master):
+    def _inherit_variants(self):
+        """Crop/drizzle variants (masterLight_…_autocrop) share the inputs of the master whose name they extend."""
+        documented = [st for st in self.stacks.values() if st['evidence']]
+        for i, st in list(self.stacks.items()):
+            if st['evidence']:
+                continue
+            path = PurePath(st['path'])
+            bases = [b for b in documented if PurePath(b['path']).parent == path.parent
+                     and path.stem.casefold().startswith(PurePath(b['path']).stem.casefold() + '_')]
+            if bases:
+                base = max(bases, key=lambda b: len(b['path']))
+                self.stacks[i] = self._stack(self.valid[i], inherit=base)
+
+    def _stack(self, master, inherit=None):
         profile = stack_profile(master)
         evidence, inputs, excluded, logs, calibration = None, set(), set(), [], set()
         confirmed = self.ancestry.get(master['id'], set())
         if confirmed:
             evidence, inputs = 'Confirmed relationships', set(confirmed)
+        elif inherit:
+            evidence = f'{inherit["evidence"]} of {PurePath(inherit["path"]).name}'
+            inputs, excluded = set(inherit['input_ids']), set(inherit['excluded_ids'])
+            logs, calibration = list(inherit['logs']), set(inherit['calibration_ids'])
         if not evidence:
             for log in self.logs:
                 if master['id'] not in log['mentioned']:
@@ -317,6 +335,7 @@ class Associator:
                      and st['target'] == s['target'] and (not st['filter'] or st['filter'] in filters)
                      and self.valid[st['id']]['night'] == s['night']]
         stacks = [self._stack_entry(st, ids, 'documented') for st in documented] + [self._stack_entry(st, ids, 'suggested') for st in suggested]
+        stacks.sort(key=lambda st: (st['level'] != 'documented', (st['filter'] or '').casefold(), st['name'].casefold()))
         by_filter = {}
         for st in stacks:
             by_filter.setdefault(st['filter'] or 'Unknown filter', []).append(st)
