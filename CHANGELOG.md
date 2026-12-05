@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
 
 - **✦ Ask AI**: a chat with a local vision model (Ollama, default `qwen3-vl:8b`) that answers questions about your archive from read-only catalog lookups and can look at frame previews. Open it from the corner button or from the image viewer to ask about that image. Answers stream in while the model works; nothing leaves the computer. Conversations are stored in the catalog database with the lookups behind each answer, so follow-up questions ("which of those nights…") reuse earlier results, and earlier chats can be reopened after a reload or from another device.
 - Statistics → Review LIGHTS can propose exclusions. Each raw light is compared with the median of lights from the same night, target, filter, exposure and camera, and is proposed for exclusion only when it is a clear outlier and clearly worse (fewer stars, softer HFR/FWHM, elongated stars or poor guiding). The reason is shown for each frame, e.g. “stars 84 vs median 141 (60%)”. Include or Exclude overrules any decision. Stacking sets record whether the proposal was used, the manual choices and how many frames the proposal removed. Nothing is moved or deleted.

@@ -1,6 +1,6 @@
 # AstroVault
 
-A local Linux web application for cataloging astrophotography acquisitions, calibration assets and processed images. Version **0.12.1** attributes WBPP crop and drizzle stack variants to their sessions. Version 0.12.0 shows what belongs to each session and campaign (calibration, stacked and processed images, WBPP logs) with clear evidence levels, reads PixInsight WBPP logs to report the real integration time of stacked images, assigns unnamed lights to targets by coordinates and scans much faster with visible progress. Version 0.11.1 listens on all IPv4 interfaces by default so the UI is reachable on your LAN. Version 0.11.0 adds interactive session/campaign quality thresholds, linked rejected-frame charts and saved LIGHT selections for stacking. The gallery, processed-image catalog, calibration-master library, multi-folder import, Todo, slideshow and archive statistics are retained.
+A local Linux web application for cataloging astrophotography acquisitions, calibration assets and processed images. Version **0.13.0** adds **Ask AI**, a chat with a local vision model (Ollama) that answers questions about your archive and images and remembers the conversation, proposes which raw lights to exclude from stacking based on each session's statistics, and loads pages much faster. Version 0.12.1 attributes WBPP crop and drizzle stack variants to their sessions. Version 0.12.0 shows what belongs to each session and campaign (calibration, stacked and processed images, WBPP logs) with clear evidence levels, reads PixInsight WBPP logs to report the real integration time of stacked images, assigns unnamed lights to targets by coordinates and scans much faster with visible progress. Version 0.11.1 listens on all IPv4 interfaces by default so the UI is reachable on your LAN. Version 0.11.0 adds interactive session/campaign quality thresholds, linked rejected-frame charts and saved LIGHT selections for stacking. The gallery, processed-image catalog, calibration-master library, multi-folder import, Todo, slideshow and archive statistics are retained.
 
 Python **3.11 or newer** is required. The launcher installs dependencies into an isolated virtual environment. Original images are indexed in place and never moved, renamed, deleted or written by AstroVault.
 
@@ -382,7 +382,7 @@ Lights without an `OBJECT` name are assigned to a target in your archive when th
 
 Scanning commits metadata in batches and shows progress from page load, including the missing-file check and WBPP log phases. While the catalog is built, the page shows **Loading catalog…** with the elapsed time.
 
-### Stacking proposal and AI assistant (unreleased)
+### Stacking proposal and AI assistant (v0.13.0)
 
 **Statistics → Review LIGHTS** can propose exclusions: each raw light is compared with the median of lights from the same night, target, filter, exposure and camera, and is proposed for exclusion only when it is a clear outlier and clearly worse (fewer than 70 % of the usual stars, HFR or FWHM over 125 %, eccentricity over 130 %, guiding RMS over 160 %). Groups need at least 5 measured lights. **Include** and **Exclude** overrule any decision and are stored with the stacking set.
 
