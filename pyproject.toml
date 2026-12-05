@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "astrovault"
-version = "0.12.1"
+version = "0.13.0"
 description = "Local astrophotography acquisition and calibration catalog"
 requires-python = ">=3.11"
 dependencies = ["numpy>=1.26,<3", "Pillow>=10.4,<13", "astropy>=6.1,<9", "xisf>=0.9.7,<0.10", "tifffile>=2024.8,<2027", "imagecodecs>=2024.9,<2027"]
