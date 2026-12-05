@@ -8,15 +8,30 @@ const hours=s=>((s||0)/3600).toFixed(1);
 const num=(v,n=2)=>v==null?'—':Number(v).toFixed(n);
 const tag=(v,c='')=>`<span class="tag ${c}">${esc(v)}</span>`;
 function notice(t){$('#notice').textContent=t;}
-async function api(path,data){const r=await fetch('/api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});const out=await r.json();if(!r.ok)throw Error(out.error||r.statusText);return out;}
+async function api(path,data,label){if(label&&!data)return track(path,label);const r=await fetch('/api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{});const out=await r.json();if(!r.ok)throw Error(out.error||r.statusText);return out;}
+// Large GET responses report their phase: server preparation, download progress (uncompressed bytes), rendering.
+const loadingJobs=new Map();let loadingSeq=0,loadingTimer=null;
+const megabytes=b=>(b/1048576).toFixed(b<10485760?1:0);
+function drawLoading(){const box=$('#catalog-loading');if(!box)return;const jobs=[...loadingJobs.values()];box.hidden=!jobs.length;if(!jobs.length){clearInterval(loadingTimer);loadingTimer=null;return;}
+    const bar=box.querySelector('progress'),downloading=jobs.filter(j=>j.phase==='download'&&j.total),total=downloading.reduce((n,j)=>n+j.total,0),loaded=downloading.reduce((n,j)=>n+Math.min(j.loaded,j.total),0);
+    if(downloading.length&&downloading.length===jobs.length){bar.max=total;bar.value=loaded;}else{bar.removeAttribute('value');}
+    const seconds=Math.round((Date.now()-Math.min(...jobs.map(j=>j.started)))/1000);
+    box.querySelector('.loading-label').textContent=jobs.map(j=>j.label).join(', ')+'…';
+    box.querySelector('span:not(.loading-label)').textContent=jobs.map(j=>j.phase==='download'&&j.total?`${Math.floor(Math.min(j.loaded,j.total)/j.total*100)} % of ${megabytes(j.total)} MB`:j.phase==='render'?'rendering':'preparing on the server').join(' · ')+` · ${seconds} s`;}
+function loadingJob(label){const id=++loadingSeq,job={label,phase:'prepare',started:Date.now(),loaded:0,total:0};loadingJobs.set(id,job);if(!loadingTimer)loadingTimer=setInterval(drawLoading,500);drawLoading();return {job,update(){drawLoading();},done(){loadingJobs.delete(id);drawLoading();}};}
+async function track(path,label,keep){const t=loadingJob(label);try{const r=await fetch('/api/'+path);t.job.phase='download';t.job.total=Number(r.headers.get('X-Content-Length'))||0;t.update();let out;
+        if(r.body&&t.job.total){const reader=r.body.getReader(),chunks=[];let last=0;for(;;){const {done,value}=await reader.read();if(done)break;chunks.push(value);t.job.loaded+=value.length;if(Date.now()-last>100){last=Date.now();t.update();}}out=JSON.parse(await new Blob(chunks).text());}
+        else out=await r.json();
+        if(!r.ok)throw Error(out.error||r.statusText);
+        if(keep){t.job.phase='render';t.update();await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve)));return {value:out,done:t.done};}
+        return out;}
+    finally{if(!keep||t.job.phase!=='render')t.done();}}
 let loadToken=0,scanSeenRunning=false;
 async function load(){
-    // Show progress while the server builds the catalog; only the newest request renders.
-    const token=++loadToken,started=Date.now(),box=$('#catalog-loading');
-    const tick=()=>{if(token===loadToken&&!box.hidden)box.querySelector('span').textContent=`${Math.round((Date.now()-started)/1000)} s`;};
-    box.hidden=false;tick();const timer=setInterval(tick,1000);
-    try{const value=await api('catalog');if(token!==loadToken)return;db=value;reconcileSessions();render();}
-    finally{clearInterval(timer);if(token===loadToken)box.hidden=true;}
+    // Only the newest request renders; the loading bar stays visible through rendering.
+    const token=++loadToken,{value,done}=await track('catalog','Loading catalog',true);
+    try{if(token!==loadToken)return;db=value;reconcileSessions();render();}
+    finally{done();}
 }
 function empty(title,text){return `<div class="empty"><div class="orbit">◎</div><strong>${esc(title)}</strong>${esc(text)}</div>`;}
 function table(headers,rows){return `<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`;}

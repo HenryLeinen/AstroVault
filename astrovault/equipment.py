@@ -18,8 +18,8 @@ def components(frame):
         if frame.get(key):result[key]=str(frame[key]).strip()
     return result
 
-def signature(frame):
-    values=components(frame)
+def signature(frame,values=None):
+    values=components(frame) if values is None else values
     return hashlib.sha256(json.dumps(values,sort_keys=True).encode()).hexdigest()
 
 def detected(frames,trains,rules):
@@ -31,7 +31,7 @@ def detected(frames,trains,rules):
             if v:choices[k].add(v)
         if frame.get('filter'):choices['filters'].add(str(frame['filter']))
         if frame['kind']!='LIGHT' or frame['stage']!='RAW' or not frame['night'] or not any(values.values()):continue
-        key=signature(frame)
+        key=signature(frame,values)
         g=groups.setdefault(key,{'signature':key,'components':values,'frame_ids':[],'filters':set(),'sessions':set(),'unassigned':0})
         g['frame_ids'].append(frame['id']);g['unassigned']+=frame['train_id'] is None
         g['sessions'].add((frame['target'],frame['night']))

@@ -133,5 +133,36 @@ class CatalogTests(unittest.TestCase):
             self.assertEqual(e.exception.code,403)
         finally:
             server.shutdown();server.server_close();thread.join()
+    def test_snapshot_cache_follows_every_database_change(self):
+        fits(self.images/'a.fits');self.cat.scan()
+        first=self.cat.snapshot()
+        self.assertIs(self.cat.snapshot(),first)
+        fits(self.images/'b.fits',**{'DATE-OBS':'2026-10-30T23:10:00'});self.cat.scan()
+        self.assertEqual(self.cat.snapshot()['stats']['raw_lights'],2)
+        # A second process (e.g. a command-line scan) writing the same database is noticed too.
+        Catalog(self.cat.db).configure({'campaign_gap_days':3})
+        self.assertEqual(self.cat.snapshot()['settings']['campaign_gap_days'],3)
+    def test_http_catalog_is_compressed_and_revalidated(self):
+        import gzip
+        fits(self.images/'a.fits');self.cat.scan()
+        server=ThreadingHTTPServer(('127.0.0.1',0),make_handler(self.cat))
+        thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+        base=f'http://127.0.0.1:{server.server_port}'
+        try:
+            with urlopen(Request(base+'/api/catalog',headers={'Accept-Encoding':'gzip'})) as r:
+                self.assertEqual(r.headers['Content-Encoding'],'gzip')
+                body=gzip.decompress(r.read());etag=r.headers['ETag']
+                self.assertEqual(int(r.headers['X-Content-Length']),len(body))
+                self.assertEqual(json.loads(body)['stats']['raw_lights'],1)
+            with self.assertRaises(HTTPError) as e:urlopen(Request(base+'/api/catalog',headers={'If-None-Match':etag}))
+            self.assertEqual(e.exception.code,304)
+            fits(self.images/'b.fits',**{'DATE-OBS':'2026-10-30T23:10:00'});self.cat.scan()
+            with urlopen(Request(base+'/api/catalog',headers={'If-None-Match':etag})) as r:
+                self.assertNotEqual(r.headers['ETag'],etag)
+                self.assertEqual(json.load(r)['stats']['raw_lights'],2)
+            with urlopen(base+'/api/assets') as r:
+                self.assertTrue(all('raw' not in f for f in json.load(r)['processed']))
+        finally:
+            server.shutdown();server.server_close();thread.join()
 
 if __name__=='__main__':unittest.main()

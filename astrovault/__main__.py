@@ -2,6 +2,7 @@ from . import processing
 from . import selection
 from .folders import browse as browse_folders
 import argparse
+import gzip
 import json
 import os
 import socket
@@ -21,22 +22,64 @@ def make_handler(catalog, allowed_hosts=()):
     lock = threading.Lock()
     state = {'running':False, 'result':None, 'progress':None}
     thumbnailer = Thumbnailer(Path(catalog.db).parent/'thumbnails')
+    # Catalog-derived responses, keyed by request path and valid until the database changes.
+    responses, responses_lock, boot = {}, threading.Lock(), os.urandom(4).hex()
     class Handler(BaseHTTPRequestHandler):
-        def respond(self, status, value, mime='application/json'):
-            body = json.dumps(value,allow_nan=False).encode() if mime=='application/json' else value
+        def accepts_gzip(self):
+            return any(part.split(';')[0].strip()=='gzip' for part in self.headers.get('Accept-Encoding','').split(','))
+        def respond(self, status, value, mime='application/json', etag=None, compressed=None):
+            body = value if isinstance(value,(bytes,bytearray)) else json.dumps(value,allow_nan=False).encode()
+            textual = mime.startswith('text/') or mime=='application/json'
+            if status==304:
+                payload, encoding = b'', None
+            elif textual and len(body)>1024 and self.accepts_gzip():
+                payload, encoding = compressed if compressed is not None else gzip.compress(body,5), 'gzip'
+            else:
+                payload, encoding = body, None
             self.send_response(status)
-            self.send_header('Content-Type',mime+('; charset=utf-8' if mime.startswith('text/') or mime=='application/json' else ''))
-            self.send_header('Content-Length',str(len(body)))
+            self.send_header('Content-Type',mime+('; charset=utf-8' if textual else ''))
+            if status!=304:
+                self.send_header('Content-Length',str(len(payload)))
+                # Uncompressed size lets the page show download progress of large responses.
+                self.send_header('X-Content-Length',str(len(body)))
+            if encoding:
+                self.send_header('Content-Encoding',encoding)
+                self.send_header('Vary','Accept-Encoding')
             self.send_header('X-Content-Type-Options','nosniff')
             self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'")
-            self.send_header('Cache-Control','no-store')
+            if etag:
+                # Revalidated on every use: unchanged catalog data is answered with 304 Not Modified.
+                self.send_header('ETag',etag)
+                self.send_header('Cache-Control','no-cache')
+            else:
+                self.send_header('Cache-Control','no-store')
             try:
                 self.end_headers()
-                self.wfile.write(body)
+                if self.command!='HEAD':
+                    self.wfile.write(payload)
             except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
                 # The browser closed the connection (reload, navigation); nothing left to answer.
                 self.close_connection=True
                 self.log_message('client closed the connection before %s finished (%d bytes)',self.path,len(body))
+        def respond_cached(self, build):
+            """Serve a catalog-derived JSON response from cache while the catalog version is unchanged."""
+            version = catalog.version()
+            with responses_lock:
+                entry = responses.get(self.path)
+            if entry is None or entry['version']!=version:
+                body = json.dumps(build(),allow_nan=False).encode()
+                entry = {'version':version,'etag':f'"{boot}-{version}-{len(body)}"','body':body,'gzip':None}
+                with responses_lock:
+                    for key in [k for k,v in responses.items() if v['version']!=version]:
+                        del responses[key]
+                    if len(responses)>=64:
+                        responses.clear()
+                    responses[self.path] = entry
+            if self.headers.get('If-None-Match')==entry['etag']:
+                return self.respond(304,b'','application/json',entry['etag'])
+            if self.accepts_gzip() and entry['gzip'] is None:
+                entry['gzip'] = gzip.compress(entry['body'],5)
+            return self.respond(200,entry['body'],'application/json',entry['etag'],entry['gzip'])
         def allowed_host(self):
             hosts = self.headers.get_all('Host', [])
             if len(hosts) != 1:
@@ -70,21 +113,28 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,browse_folders(query.get('path',[None])[0],query.get('q',[''])[0],int(query.get('page',['0'])[0])))
                 if url.path=='/api/catalog':
                     # Full raw headers are fetched per image (/api/frame-header); they dominate response size.
-                    snapshot=catalog.snapshot()
-                    snapshot['frames']=[{k:v for k,v in f.items() if k!='raw'} for f in snapshot['frames']]
-                    return self.respond(200,snapshot)
+                    def catalog_view():
+                        snapshot=dict(catalog.snapshot())
+                        snapshot['frames']=[{k:v for k,v in f.items() if k!='raw'} for f in snapshot['frames']]
+                        return snapshot
+                    return self.respond_cached(catalog_view)
                 if url.path=='/api/frame-header':
                     return self.respond(200,catalog.frame_header(int(parse_qs(url.query)['id'][0])))
                 if url.path=='/api/assets':
-                    return self.respond(200,catalog.asset_library())
+                    def asset_view():
+                        value=dict(catalog.asset_library())
+                        for key in ('masters','processed'):
+                            value[key]=[{k:v for k,v in f.items() if k!='raw'} for f in value[key]]
+                        return value
+                    return self.respond_cached(asset_view)
                 if url.path=='/api/todos':
-                    return self.respond(200,catalog.todos())
+                    return self.respond_cached(catalog.todos)
                 if url.path=='/api/files':
                     query=parse_qs(url.query)
-                    return self.respond(200,registered_files(catalog.snapshot(),query.get('target',[None])[0],query.get('session',[None])[0],query.get('related',['1'])[0]!='0',query.get('folder',[''])[0],query.get('q',[''])[0],int(query.get('page',['0'])[0])))
+                    return self.respond_cached(lambda:registered_files(catalog.snapshot(),query.get('target',[None])[0],query.get('session',[None])[0],query.get('related',['1'])[0]!='0',query.get('folder',[''])[0],query.get('q',[''])[0],int(query.get('page',['0'])[0])))
                 if url.path=='/api/coverage':
                     query=parse_qs(url.query)
-                    return self.respond(200,catalog_coverage(catalog.snapshot(),query.get('catalog',['messier'])[0],query.get('q',[''])[0],query.get('status',[''])[0],int(query.get('page',['0'])[0])))
+                    return self.respond_cached(lambda:catalog_coverage(catalog.snapshot(),query.get('catalog',['messier'])[0],query.get('q',[''])[0],query.get('status',[''])[0],int(query.get('page',['0'])[0])))
                 if url.path=='/api/scan':
                     with lock:
                         value=dict(state)

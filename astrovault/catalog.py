@@ -2,6 +2,7 @@ import json
 import os
 import time
 import sqlite3
+import threading
 import statistics
 import uuid
 from datetime import date
@@ -12,6 +13,7 @@ from .quality import METRICS, METADATA_REVISION, enrich
 from .monthly import aggregate as monthly_summary
 from .equipment import detected, signature
 from .sessions import associate, compatibility
+from .paths import within
 from .coordinates import reference_positions, suggest, separation
 
 DEFAULTS = {'timezone':'Europe/Berlin', 'night_boundary_hour':12, 'campaign_gap_days':1,
@@ -21,6 +23,8 @@ FIELDS = 'path image_index image_name kind stage target observed night exposure 
 class Catalog:
     def __init__(self, db):
         self.db = str(db)
+        self._watch, self._watch_lock = None, threading.Lock()
+        self._snapshot_cache, self._snapshot_lock = None, threading.Lock()
         Path(db).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as c:
             c.executescript('''
@@ -316,7 +320,7 @@ class Catalog:
         roots=[Path(r) for r in self.roots()]
         with self.connect() as c:
             rows=c.execute("SELECT path,data FROM stack_logs WHERE data!='null' ORDER BY path").fetchall()
-        return [{'path':r['path']}|json.loads(r['data']) for r in rows if any(Path(r['path']).is_relative_to(base) for base in roots)]
+        return [{'path':r['path']}|json.loads(r['data']) for r in rows if any(within(r['path'],base) for base in roots)]
     def frames(self):
         with self.connect() as c:
             overrides={r['frame_id']:dict(r) for r in c.execute('SELECT * FROM frame_classifications')}
@@ -489,7 +493,23 @@ class Catalog:
                                         'own_separation':round(separation(r['position'],references[r['target']]),3)}
     def processing_records(self):
         with self.connect() as c:return [dict(r)|{'reviewed_ids':json.loads(r['reviewed_ids']),'input_ids':json.loads(r['input_ids'])} for r in c.execute('SELECT * FROM session_processing')]
+    def version(self):
+        """Changes whenever any connection (this process or another, e.g. a CLI scan) commits to the catalog."""
+        with self._watch_lock:
+            if self._watch is None:
+                self._watch = sqlite3.connect(self.db, timeout=30, check_same_thread=False)
+            return self._watch.execute('PRAGMA data_version').fetchone()[0]
     def snapshot(self):
+        """Derived catalog view, rebuilt only after the database changed. Callers must treat it as read-only."""
+        version = self.version()
+        with self._snapshot_lock:  # concurrent page requests share one build
+            cached = self._snapshot_cache
+            if cached is not None and cached[0] == version:
+                return cached[1]
+            value = self._build_snapshot()
+            self._snapshot_cache = (version, value)
+            return value
+    def _build_snapshot(self):
         rows=self.frames()
         settings=self.settings()
         for r in rows:

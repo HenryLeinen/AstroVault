@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Pages load much faster, especially over the network. Building the catalog view is about 4× faster (16 s → 4 s for a 26,000-image archive) and the result is reused until the database changes, including changes from a separate command-line scan. Switching to Image catalog, Calibration library, Todo or Catalog coverage no longer rebuilds it.
+- API responses are gzip-compressed (the catalog shrinks from 36 MB to 1.9 MB) and revalidated with ETags, so reloading unchanged data transfers nothing. The image inventory no longer includes full raw headers (74 MB → 3.7 MB before compression).
+- The loading bar shows whether the server is preparing data, the download percentage and size, or rendering. It covers the catalog, image inventories and Todo.
+
 ## 0.12.1
 
 - Crop and drizzle variants of a stacked light (for example `masterLight_…_autocrop.xisf`) inherit the input frames of the master whose name they extend, so they appear in their sessions, report a real integration time and trigger the multiple-stacks warning.

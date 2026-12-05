@@ -15,6 +15,7 @@ from datetime import date
 from pathlib import PurePath
 from .archive import session_ref
 from .calibration import raw_stem
+from .paths import within
 from .wbpp import PathIndex, output_directory
 
 CALIBRATION = {'DARK', 'FLAT', 'BIAS', 'DARKFLAT'}
@@ -103,7 +104,12 @@ class Associator:
         for link in links:
             if link['child_id'] in self.valid and link['parent_id'] in self.valid:
                 self.parents.setdefault(link['child_id'], []).append(link)
-        self.intermediates = [f for f in self.valid.values() if f['stage'] == 'INTERMEDIATE' and f['kind'] == 'LIGHT']
+        # WBPP intermediates indexed by every enclosing folder: masters look up their output directory directly.
+        self.intermediates = {}
+        for f in self.valid.values():
+            if f['stage'] == 'INTERMEDIATE' and f['kind'] == 'LIGHT':
+                for folder in PurePath(f['path']).parents:
+                    self.intermediates.setdefault(str(folder), []).append(f)
         self.stacks = {f['id']: self._stack(f) for f in self.valid.values() if f['kind'] == 'LIGHT' and f['stage'] == 'MASTER'}
         self._inherit_variants()
         self.sets = self._calibration_sets()
@@ -123,13 +129,17 @@ class Associator:
 
     def _inherit_variants(self):
         """Crop/drizzle variants (masterLight_…_autocrop) share the inputs of the master whose name they extend."""
-        documented = [st for st in self.stacks.values() if st['evidence']]
+        documented = {}
+        for st in self.stacks.values():
+            if st['evidence']:
+                p = PurePath(st['path'])
+                documented.setdefault(p.parent, []).append((p.stem.casefold() + '_', st))
         for i, st in list(self.stacks.items()):
             if st['evidence']:
                 continue
             path = PurePath(st['path'])
-            bases = [b for b in documented if PurePath(b['path']).parent == path.parent
-                     and path.stem.casefold().startswith(PurePath(b['path']).stem.casefold() + '_')]
+            stem = path.stem.casefold()
+            bases = [b for prefix, b in documented.get(path.parent, []) if stem.startswith(prefix)]
             if bases:
                 base = max(bases, key=lambda b: len(b['path']))
                 self.stacks[i] = self._stack(self.valid[i], inherit=base)
@@ -162,9 +172,7 @@ class Associator:
         if not evidence:
             # Registered/calibrated frames WBPP left beside its master directory.
             base = output_directory(master['path'])
-            for f in self.intermediates:
-                if not PurePath(f['path']).is_relative_to(base):
-                    continue
+            for f in self.intermediates.get(str(base), []):
                 originals = [o for o in self.index.by_stem.get(raw_stem(PurePath(f['path']).stem).casefold(), []) if _raw_light(o)]
                 if len({o['path'] for o in originals}) == 1 and _fits_stack(profile, originals[0]):
                     inputs.add(originals[0]['id'])
@@ -229,7 +237,7 @@ class Associator:
         return sets
 
     def _root_depth(self, folder):
-        root = next((r for r in self.roots if PurePath(folder).is_relative_to(r)), None)
+        root = next((r for r in self.roots if within(folder, r)), None)
         return len(root.parts) if root else 0
 
     @staticmethod
