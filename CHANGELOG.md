@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Statistics → Review LIGHTS can propose exclusions. Each raw light is compared with the median of lights from the same night, target, filter, exposure and camera, and is proposed for exclusion only when it is a clear outlier and clearly worse (fewer stars, softer HFR/FWHM, elongated stars or poor guiding). The reason is shown for each frame, e.g. “stars 84 vs median 141 (60%)”. Include or Exclude overrules any decision. Stacking sets record whether the proposal was used, the manual choices and how many frames the proposal removed. Nothing is moved or deleted.
 - Pages load much faster, especially over the network. Building the catalog view is about 4× faster (16 s → 4 s for a 26,000-image archive) and the result is reused until the database changes, including changes from a separate command-line scan. Switching to Image catalog, Calibration library, Todo or Catalog coverage no longer rebuilds it.
 - API responses are gzip-compressed (the catalog shrinks from 36 MB to 1.9 MB) and revalidated with ETags, so reloading unchanged data transfers nothing. The image inventory no longer includes full raw headers (74 MB → 3.7 MB before compression).
 - The loading bar shows whether the server is preparing data, the download percentage and size, or rendering. It covers the catalog, image inventories and Todo.

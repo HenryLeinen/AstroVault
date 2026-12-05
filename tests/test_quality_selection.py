@@ -100,3 +100,69 @@ class SelectionTests(unittest.TestCase):
             saved=request('/api/stacking-sets',{'scope':self.scope,'name':'HTTP lights','frame_ids':[f['id'] for f in self.rows]})['result']
             self.assertEqual(len(request('/api/stacking-set?id='+saved['id'])['frames']),2)
         finally:server.shutdown();server.server_close();thread.join()
+
+
+class ProposalTests(unittest.TestCase):
+    def frame(self, id, **values):
+        return {'id': id, 'night': '2026-01-01', 'target': 'M 31', 'filter': 'L', 'exposure': 120, 'camera': 'cam',
+                'metric_meta': {}, 'hfr': 2.0 + id % 3 * 0.05, 'stars': 400 + id % 4 * 5, 'guiding_rms': 0.6, 'eccentricity': 0.4} | values
+
+    def test_outliers_are_compared_within_their_own_group(self):
+        from astrovault.proposal import propose
+        frames = [self.frame(i) for i in range(1, 9)]
+        frames += [self.frame(20, stars=150), self.frame(21, hfr=3.4), self.frame(22, guiding_rms=2.5)]
+        # Another night with uniformly worse seeing: no exclusions there.
+        frames += [self.frame(30 + i, night='2026-01-02', hfr=3.4 + i * 0.05) for i in range(6)]
+        result = propose(frames)
+        self.assertEqual({k for k, v in result.items() if v['status'] == 'exclude'}, {20, 21, 22})
+        self.assertIn('stars 150 vs median', result[20]['reasons'][0])
+        self.assertEqual(result[1]['reasons'], [])
+
+    def test_small_or_unmeasured_groups_are_not_judged(self):
+        from astrovault.proposal import propose
+        frames = [self.frame(i) for i in range(1, 4)] + [self.frame(3, stars=10)]
+        self.assertTrue(all(v['status'] == 'include' and not v['compared'] for v in propose(frames).values()))
+        self.assertEqual(propose([self.frame(i, hfr=None, stars=None, guiding_rms=None, eccentricity=None) for i in range(9)])[0]['compared'], [])
+
+    def test_tiny_relative_differences_are_not_flagged_on_a_steady_night(self):
+        from astrovault.proposal import propose
+        frames = [self.frame(i, hfr=2.0, stars=400) for i in range(1, 9)] + [self.frame(9, hfr=2.2, stars=380)]
+        self.assertEqual(propose(frames)[9]['status'], 'include')
+
+    def test_decision_order_threshold_proposal_override(self):
+        rules = [{'filter': 'L', 'metric': 'hfr', 'unit': 'as recorded', 'direction': 'max', 'value': 3}]
+        suggestion = {1: {'status': 'exclude', 'reasons': ['stars 10 vs median 400 (3%)']}}
+        frame = self.frame(1, hfr=2)
+        self.assertEqual(selection.decide(frame, rules)['status'], 'accepted')
+        proposed = selection.decide(frame, rules, suggestion)
+        self.assertEqual((proposed['status'], proposed['reasons'], proposed['proposal']), ('rejected', [], ['stars 10 vs median 400 (3%)']))
+        self.assertEqual(selection.decide(frame, rules, suggestion, {1: 'include'})['status'], 'accepted')
+        self.assertEqual(selection.decide(frame | {'hfr': 5}, rules, None, {1: 'include'})['status'], 'accepted')
+        self.assertEqual(selection.decide(frame, rules, None, {1: 'exclude'})['status'], 'rejected')
+
+
+class ProposalSetTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.root = Path(self.temp.name); self.cat = Catalog(self.root / 'db'); self.cat.add_root(self.root)
+        for i, stars in enumerate([400, 410, 405, 395, 402, 398, 120]):
+            fits(self.root / f'l{i}.fits', HFR=2, STARS=stars)
+        self.cat.scan(); self.rows = sorted(self.cat.frames(), key=lambda f: f['path'])
+        self.scope = {'type': 'set', 'ids': [f['id'] for f in self.rows]}
+        self.data = {'scope': self.scope, 'name': 'Proposed', 'frame_ids': self.scope['ids']}
+    def tearDown(self): self.temp.cleanup()
+
+    def test_state_returns_proposal_and_sets_apply_it_with_overrides(self):
+        bad = self.rows[-1]['id']
+        state = selection.state(self.cat, self.scope)
+        self.assertEqual(state['proposal'][str(bad)]['status'], 'exclude')
+        self.assertEqual(len(selection.create_set(self.cat, self.data)['frames']), 7)
+        manifest = selection.create_set(self.cat, self.data | {'use_proposal': True})
+        self.assertEqual((len(manifest['frames']), manifest['proposed_exclusions']), (6, 1))
+        kept = selection.create_set(self.cat, self.data | {'use_proposal': True, 'overrides': {str(bad): 'include', str(self.rows[0]['id']): 'exclude'}})
+        self.assertEqual(len(kept['frames']), 6); self.assertIn(bad, [f['id'] for f in kept['frames']])
+        self.assertEqual(kept['overrides'][str(bad)], 'include')
+
+    def test_invalid_overrides_are_refused(self):
+        for overrides in [[], {'x': 'include'}, {str(self.rows[0]['id']): 'maybe'}, {'999999': 'include'}]:
+            with self.assertRaises(ValueError): selection.create_set(self.cat, self.data | {'overrides': overrides})
+        with self.assertRaises(ValueError): selection.create_set(self.cat, self.data | {'use_proposal': 'yes'})

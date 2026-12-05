@@ -7,8 +7,9 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .proposal import UNITS, propose
+
 METRICS = {'hfr','fwhm','guiding_rms','eccentricity','stars'}
-UNITS = {'hfr':'as recorded','fwhm':'as recorded','guiding_rms':'as recorded','eccentricity':'dimensionless','stars':'count'}
 
 
 def initialize(c):
@@ -50,6 +51,28 @@ def classify(frame, thresholds):
     return {'status':'rejected' if reasons else 'unmeasured' if missing else 'accepted','reasons':reasons,'missing':missing,'reviewed':bool(applicable)}
 
 
+def decide(frame,thresholds,proposal=None,overrides=None):
+    """Threshold decision, then the statistical proposal, then the user's explicit per-frame choice."""
+    decision=classify(frame,thresholds);suggested=(proposal or {}).get(frame['id'])
+    decision['proposal']=suggested['reasons'] if suggested and suggested['status']=='exclude' else []
+    if decision['proposal'] and decision['status']!='rejected':decision['status']='rejected'
+    choice=(overrides or {}).get(frame['id'])
+    if choice:decision['override']=choice;decision['status']='accepted' if choice=='include' else 'rejected'
+    return decision
+
+
+def parse_overrides(value,ids):
+    if value is None:return {}
+    if not isinstance(value,dict) or len(value)>100000:raise ValueError('Invalid manual frame choices')
+    out={}
+    for key,choice in value.items():
+        try:frame_id=int(key)
+        except (TypeError,ValueError):raise ValueError('Invalid manual frame choices') from None
+        if str(frame_id)!=str(key) or frame_id not in ids or choice not in {'include','exclude'}:raise ValueError('Manual frame choices must be include/exclude for lights in this scope')
+        out[frame_id]=choice
+    return out
+
+
 def revision(thresholds):
     return hashlib.sha256(json.dumps(thresholds,sort_keys=True).encode()).hexdigest()
 
@@ -58,7 +81,7 @@ def state(catalog,scope):
     key,rows=scope_frames(catalog,scope)
     with catalog.connect() as c:sets=[{'id':r['id'],'name':r['name'],'created':r['created']} for r in c.execute('SELECT id,name,created FROM stacking_sets ORDER BY created DESC')]
     thresholds=rules(catalog,key)
-    return {'scope_key':key,'rules':thresholds,'revision':revision(thresholds),'sets':sets}
+    return {'scope_key':key,'rules':thresholds,'revision':revision(thresholds),'sets':sets,'proposal':{str(k):v for k,v in propose(rows).items()}}
 
 
 def update(catalog,data):
@@ -84,18 +107,23 @@ def create_set(catalog,data):
     if not isinstance(name,str) or not name.strip() or len(name)>200:raise ValueError('Give the stacking set a name (maximum 200 characters)')
     if not isinstance(ids,list) or not ids or any(type(i) is not int for i in ids) or not set(ids).issubset({f['id'] for f in rows}):raise ValueError('Choose raw lights within this scope')
     if type(include) is not bool:raise ValueError('Invalid missing-measurement policy')
-    entries=[];rejected=0;unmeasured=0;ids=set(ids)
+    use_proposal=data.get('use_proposal',False)
+    if type(use_proposal) is not bool:raise ValueError('Invalid proposal setting')
+    ids=set(ids);overrides=parse_overrides(data.get('overrides'),ids)
+    suggested=propose(rows) if use_proposal else None
+    entries=[];rejected=0;unmeasured=0;proposed=0
     for f in rows:
         if f['id'] not in ids:continue
-        decision=classify(f,thresholds)
-        if decision['status']=='rejected':rejected+=1;continue
+        decision=decide(f,thresholds,suggested,overrides)
+        if decision['status']=='rejected':
+            rejected+=1;proposed+=bool(decision['proposal'] and not decision.get('override') and not classify(f,thresholds)['reasons']);continue
         if decision['status']=='unmeasured':
             unmeasured+=1
             if not include:continue
         entries.append({k:f[k] for k in ('id','path','image_index','image_name','target','night','filter','exposure','train_id','mtime','size','train_name')}|{'quality':decision,'metrics':{metric:{'value':f.get(metric),'unit':f.get('metric_meta',{}).get(metric,{}).get('unit') or UNITS[metric]} for metric in sorted(METRICS)}})
     if not entries:raise ValueError('No accepted lights remain for this stacking set')
     identifier=uuid.uuid4().hex;created=datetime.now(timezone.utc).isoformat()
-    manifest={'id':identifier,'name':name.strip(),'created':created,'scope':data['scope'],'scope_key':key,'rules':thresholds,'include_unmeasured':include,'rejected':rejected,'unmeasured':unmeasured,'frames':entries}
+    manifest={'id':identifier,'name':name.strip(),'created':created,'scope':data['scope'],'scope_key':key,'rules':thresholds,'include_unmeasured':include,'use_proposal':use_proposal,'overrides':{str(k):v for k,v in sorted(overrides.items())},'rejected':rejected,'proposed_exclusions':proposed,'unmeasured':unmeasured,'frames':entries}
     with catalog.connect() as c:c.execute('INSERT INTO stacking_sets VALUES(?,?,?,?)',(identifier,name.strip(),created,json.dumps(manifest)))
     return manifest
 
