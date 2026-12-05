@@ -1,5 +1,6 @@
 from . import processing
 from . import selection
+from .assistant import Assistant
 from .folders import browse as browse_folders
 import argparse
 import gzip
@@ -22,6 +23,8 @@ def make_handler(catalog, allowed_hosts=()):
     lock = threading.Lock()
     state = {'running':False, 'result':None, 'progress':None}
     thumbnailer = Thumbnailer(Path(catalog.db).parent/'thumbnails')
+    assistant = Assistant(catalog, thumbnailer)
+    assistant_busy = threading.Lock()  # One conversation turn at a time: the local model shares one GPU.
     # Catalog-derived responses, keyed by request path and valid until the database changes.
     responses, responses_lock, boot = {}, threading.Lock(), os.urandom(4).hex()
     class Handler(BaseHTTPRequestHandler):
@@ -80,6 +83,30 @@ def make_handler(catalog, allowed_hosts=()):
             if self.accepts_gzip() and entry['gzip'] is None:
                 entry['gzip'] = gzip.compress(entry['body'],5)
             return self.respond(200,entry['body'],'application/json',entry['etag'],entry['gzip'])
+        def stream_assistant(self, data):
+            """Answer one chat turn as newline-delimited JSON events while the local model works."""
+            if not assistant_busy.acquire(blocking=False):
+                return self.respond(409,{'error':'The assistant is still answering another question. Try again in a moment.'})
+            try:
+                self.send_response(200)
+                self.send_header('Content-Type','application/x-ndjson; charset=utf-8')
+                self.send_header('Cache-Control','no-store')
+                self.send_header('X-Content-Type-Options','nosniff')
+                self.send_header('Connection','close')
+                self.end_headers()
+                self.close_connection=True
+                def emit(event):
+                    self.wfile.write(json.dumps(event,ensure_ascii=False,default=str).encode()+b'\n')
+                    self.wfile.flush()
+                try:
+                    assistant.chat(data,emit)
+                except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+                    self.log_message('client closed the assistant stream')
+                except Exception as error:
+                    try: emit({'type':'error','text':str(error)})
+                    except OSError: pass
+            finally:
+                assistant_busy.release()
         def allowed_host(self):
             hosts = self.headers.get_all('Host', [])
             if len(hosts) != 1:
@@ -118,6 +145,12 @@ def make_handler(catalog, allowed_hosts=()):
                         snapshot['frames']=[{k:v for k,v in f.items() if k!='raw'} for f in snapshot['frames']]
                         return snapshot
                     return self.respond_cached(catalog_view)
+                if url.path=='/api/assistant-status':
+                    return self.respond(200,assistant.status()|{'busy':assistant_busy.locked()})
+                if url.path=='/api/assistant-conversations':
+                    return self.respond(200,{'conversations':assistant.conversations()})
+                if url.path=='/api/assistant-conversation':
+                    return self.respond(200,assistant.conversation(parse_qs(url.query)['id'][0]))
                 if url.path=='/api/frame-header':
                     return self.respond(200,catalog.frame_header(int(parse_qs(url.query)['id'][0])))
                 if url.path=='/api/assets':
@@ -159,7 +192,7 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,payload,'image/jpeg')
                 if url.path=='/api/candidates':
                     return self.respond(200,catalog.candidates(int(parse_qs(url.query)['id'][0])))
-                assets={'/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
+                assets={'/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
                 if url.path not in assets:
                     return self.respond(404,{'error':'Not found'})
                 name=assets[url.path]
@@ -184,6 +217,8 @@ def make_handler(catalog, allowed_hosts=()):
                 if not isinstance(data,dict):
                     raise ValueError('Expected JSON object')
                 path=urlparse(self.path).path
+                if path=='/api/assistant':
+                    return self.stream_assistant(data)
                 if path in {'/api/roots','/api/unregister-roots'}:
                     with lock:
                         if state['running']:
@@ -209,6 +244,10 @@ def make_handler(catalog, allowed_hosts=()):
                         if state['running']:
                             return self.respond(409,{'error':'Wait for the current scan before changing settings'})
                         value=catalog.configure(data)
+                elif path=='/api/assistant-delete':
+                    if assistant_busy.locked():
+                        return self.respond(409,{'error':'Wait until the assistant has answered'})
+                    value=assistant.delete(data.get('id'))
                 elif path=='/api/quality-exports': value=catalog.add_quality_export(data['path'])
                 elif path=='/api/target-cover': value=catalog.set_target_cover(data['target'],data.get('frame_id'))
                 elif path=='/api/todos': value=catalog.update_todo(data)

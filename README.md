@@ -381,3 +381,17 @@ WBPP `.log` files are read during scans. Paths are matched to your files even wh
 Lights without an `OBJECT` name are assigned to a target in your archive when their recorded pointing (`RA`/`DEC`, `OBJCTRA`/`OBJCTDEC`, WCS or XISF `Observation:Center`) lies within **Settings & import → Coordinate match radius** (default 1°) of exactly one target. Close calls and named frames that point at a different target are flagged. Automatic matches are never stored; confirm them with the existing assignment tools.
 
 Scanning commits metadata in batches and shows progress from page load, including the missing-file check and WBPP log phases. While the catalog is built, the page shows **Loading catalog…** with the elapsed time.
+
+### Stacking proposal and AI assistant (unreleased)
+
+**Statistics → Review LIGHTS** can propose exclusions: each raw light is compared with the median of lights from the same night, target, filter, exposure and camera, and is proposed for exclusion only when it is a clear outlier and clearly worse (fewer than 70 % of the usual stars, HFR or FWHM over 125 %, eccentricity over 130 %, guiding RMS over 160 %). Groups need at least 5 measured lights. **Include** and **Exclude** overrule any decision and are stored with the stacking set.
+
+**✦ Ask AI** (bottom right, and in the image viewer) opens a chat with a local vision model served by [Ollama](https://ollama.com). It answers from read-only lookups in the catalog (targets, sessions, frames, quality metrics, the stacking proposal) and can look at a frame's preview. Nothing leaves the computer and nothing is changed. Setup:
+
+```bash
+ollama pull qwen3-vl:8b      # about 6 GB; a GPU with 8 GB or more is recommended
+bash start.sh
+```
+
+Environment variables, read at start: `ASTROVAULT_OLLAMA_URL` (default `http://127.0.0.1:11434`), `ASTROVAULT_AI_MODEL` (default `qwen3-vl:8b`, must support tools; vision is needed to look at images) and `ASTROVAULT_AI_CONTEXT` (default 16384 tokens). Conversations (up to 100, with the lookups behind each answer) are stored in the catalog database and can be reopened or deleted from the chat. Each question is sent with as much of its conversation as fits the model's context: older lookup results are shortened first, then the oldest exchanges are left out, and only the two most recent previews stay attached. The header shows how much of that memory the last answer used; raise `ASTROVAULT_AI_CONTEXT` if your GPU has room (16384 uses about 10 GB with `qwen3-vl:8b`). One question is answered at a time; expect 15–60 s per answer on a mid-range GPU. Answers can be wrong: check numbers that matter in the catalog.
+
