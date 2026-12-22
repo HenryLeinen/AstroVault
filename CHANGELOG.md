@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.14.0
 
 - Optical trains no longer include filters. A train is now either **monochrome** or **color** (one-shot color); filters stay a property of each light frame, so one mono train covers all its filters. Detected configurations show the sensor (color when the headers carry a Bayer pattern, otherwise probably monochrome) and list the filters used only for reference. A default train marked monochrome is refused for a configuration with a Bayer pattern. Saved trains get a sensor selector. On upgrade, filter lists stored in existing trains move to their notes and each train's sensor is set from its raw lights.
 - Ask AI can answer which calibration frames, stacks and processed results belong to a session (new session-contents lookup). Before, such questions ran for minutes without an answer, because calibration frames have no target name to search by.
