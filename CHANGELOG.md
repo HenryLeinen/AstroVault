@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Optical trains no longer include filters. A train is now either **monochrome** or **color** (one-shot color); filters stay a property of each light frame, so one mono train covers all its filters. Detected configurations show the sensor (color when the headers carry a Bayer pattern, otherwise probably monochrome) and list the filters used only for reference. A default train marked monochrome is refused for a configuration with a Bayer pattern. Saved trains get a sensor selector. On upgrade, filter lists stored in existing trains move to their notes and each train's sensor is set from its raw lights.
 - Navigation: **Image gallery** is now **Browse images** and **Image catalog** is now **Processed outputs**, and both page descriptions say what each one is for (browse every file with the full viewer, or assign trains and sessions to stacked/processed outputs in bulk). Sessions & campaigns moved above them so the three image views are listed together.
 - Browse images shows **Manage in Processed outputs →** when its stage filter is MASTER or PROCESSED (or **Manage in Calibration library →** for calibration masters). It opens that page with the same search, type, stage and optical-train filters. Rows in Processed outputs and Calibration library have an **Open viewer** button; clicking the thumbnail still works too.
 

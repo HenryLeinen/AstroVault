@@ -254,6 +254,7 @@ def make_handler(catalog, allowed_hosts=()):
                 elif path=='/api/todo-settings': value=catalog.configure_todos(data)
                 elif path=='/api/train-default': value=catalog.set_train_default(data)
                 elif path=='/api/trains': value=catalog.add_train(data)
+                elif path=='/api/train-sensor': value=catalog.set_train_sensor(data)
                 elif path=='/api/assign': value=catalog.assign(data['ids'],data.get('train_id'))
                 elif path=='/api/links': value=catalog.link(int(data['child_id']),int(data['parent_id']),data['relation'])
                 elif path=='/api/scan':

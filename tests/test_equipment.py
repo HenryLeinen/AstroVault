@@ -67,7 +67,46 @@ class EquipmentTests(unittest.TestCase):
             status,coverage=request('/api/coverage?catalog=messier&status=imaged');self.assertEqual(status,200);self.assertEqual(coverage['covered'],1);self.assertEqual(coverage['objects'][0]['number'],31)
             self.assertEqual(request('/api/coverage?catalog=unknown')[0],400)
             self.assertEqual(request('/api/train-default',{'signature':'unknown','train_id':created['result']})[0],400)
+            self.assertEqual(request('/api/train-sensor',{'train_id':created['result'],'sensor':'color'}),(200,{'result':{'train_id':created['result'],'sensor':'color'}}))
+            self.assertEqual(request('/api/train-sensor',{'train_id':created['result'],'sensor':'rgb'})[0],400)
         finally:server.shutdown();server.server_close();thread.join()
+    def test_filters_are_not_part_of_an_optical_train(self):
+        self.image('a.fits',FILTER='Ha');self.image('b.fits',FILTER='OIII');self.cat.scan()
+        e=self.cat.equipment();self.assertNotIn('filters',e['choices'])
+        self.assertEqual(len(e['suggestions']),1);self.assertEqual(e['suggestions'][0]['filters'],['Ha','OIII'])
+        train=self.cat.add_train({'name':'Mono','filters':'Ha, OIII','sensor':'mono',**e['suggestions'][0]['components']})
+        components=next(t['components'] for t in self.cat.trains() if t['id']==train)
+        self.assertNotIn('filters',components);self.assertEqual(components['sensor'],'mono')
+        with self.assertRaisesRegex(ValueError,'Sensor'):self.cat.add_train({'name':'Bad','sensor':'rgb'})
+    def test_bayer_pattern_marks_color_sensor_and_rejects_mono_train(self):
+        self.image('mono.fits');self.image('osc.fits',INSTRUME='Color cam',BAYERPAT='RGGB',FILTER='L-eXtreme');self.cat.scan()
+        groups={g['components']['camera']:g for g in self.cat.equipment()['suggestions']}
+        osc,mono=groups['Color cam'],groups['Camera A']
+        self.assertEqual((osc['sensor'],osc['sensor_evidence'],osc['bayer']),('color','header',['RGGB']))
+        self.assertEqual((mono['sensor'],mono['sensor_evidence']),('mono','presumed'))
+        wrong=self.cat.add_train({'name':'Wrong','sensor':'mono',**osc['components']})
+        with self.assertRaisesRegex(ValueError,'sensor'):self.cat.set_train_default({'signature':osc['signature'],'train_id':wrong})
+        unknown=self.cat.add_train({'name':'Unknown',**osc['components']})
+        self.assertEqual(self.cat.set_train_default({'signature':osc['signature'],'train_id':unknown})['assigned'],1)
+        # A missing Bayer pattern is not proof of mono, so a color train is still accepted.
+        color=self.cat.add_train({'name':'Color',**mono['components'],'sensor':'color'})
+        self.assertEqual(self.cat.set_train_default({'signature':mono['signature'],'train_id':color})['assigned'],1)
+        self.assertEqual(self.cat.set_train_sensor({'train_id':color,'sensor':'mono'})['sensor'],'mono')
+        self.assertEqual(next(t['components']['sensor'] for t in self.cat.trains() if t['id']==color),'mono')
+        with self.assertRaises(ValueError):self.cat.set_train_sensor({'train_id':color,'sensor':'rgb'})
+        with self.assertRaises(ValueError):self.cat.set_train_sensor({'train_id':9999,'sensor':'mono'})
+    def test_migration_moves_train_filters_to_notes_and_infers_sensor(self):
+        import sqlite3
+        self.image('osc.fits',INSTRUME='Color cam',BAYERPAT='RGGB');self.image('mono.fits');self.cat.scan()
+        old={'telescope':'Newton','camera':'Color cam','filters':'L-eXtreme','notes':'Pier 2'}
+        with sqlite3.connect(self.root/'db.sqlite') as c:
+            c.execute('INSERT INTO trains(id,name,components) VALUES(10,?,?)',('Old color',json.dumps(old)))
+            c.execute('INSERT INTO trains(id,name,components) VALUES(11,?,?)',('Old mono',json.dumps({'camera':'Camera A','filters':''})))
+            c.execute('INSERT INTO trains(id,name,components) VALUES(12,?,?)',('Old unused',json.dumps({'camera':'Nothing','filters':''})))
+        trains={t['id']:t['components'] for t in Catalog(self.root/'db.sqlite').trains()}
+        self.assertNotIn('filters',trains[10]);self.assertEqual(trains[10]['notes'],'Pier 2; Filters previously listed: L-eXtreme')
+        self.assertEqual([trains[i]['sensor'] for i in (10,11,12)],['color','mono',''])
+        self.assertNotIn('notes',trains[11])
     def test_bad_configuration_and_unavailable_frames(self):
         with self.assertRaises(ValueError):self.cat.set_train_default({'signature':'bad','train_id':None})
         self.image('a.fits');self.cat.scan();(self.root/'a.fits').unlink();self.cat.scan();self.assertEqual(self.cat.equipment()['suggestions'],[])

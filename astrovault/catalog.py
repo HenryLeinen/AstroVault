@@ -11,7 +11,7 @@ from .metadata import SUPPORTED, metadata_records
 from .targets import processed_target, processed_order
 from .quality import METRICS, METADATA_REVISION, enrich
 from .monthly import aggregate as monthly_summary
-from .equipment import detected, signature
+from .equipment import SENSORS, detected, sensor_conflict, signature
 from .sessions import associate, compatibility
 from .paths import within
 from .coordinates import reference_positions, suggest, separation
@@ -64,10 +64,40 @@ class Catalog:
             c.execute("CREATE TABLE IF NOT EXISTS todo_preferences(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL)")
             c.execute('CREATE TABLE IF NOT EXISTS stack_logs(path TEXT PRIMARY KEY, mtime INTEGER NOT NULL, size INTEGER NOT NULL, data TEXT NOT NULL)')
             c.execute('CREATE TABLE IF NOT EXISTS train_defaults(signature TEXT PRIMARY KEY, train_id INTEGER NOT NULL REFERENCES trains(id))')
+            self._migrate_train_filters(c)
             revision=c.execute("SELECT value FROM catalog_meta WHERE key='metadata_revision'").fetchone()
             if revision is None or revision[0]!=METADATA_REVISION:
                 c.execute('UPDATE frames SET mtime=-1 WHERE present=1')
                 c.execute("INSERT INTO catalog_meta VALUES('metadata_revision',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(METADATA_REVISION,))
+    @staticmethod
+    def _migrate_train_filters(c):
+        """Trains used to list filters; they are per-frame data. Keep any entered list in the notes."""
+        for train_id,raw in c.execute('SELECT id,components FROM trains').fetchall():
+            components=json.loads(raw)
+            if 'filters' not in components:continue
+            filters=str(components.pop('filters') or '').strip()
+            if filters:components['notes']='; '.join(x for x in (str(components.get('notes') or '').strip(),'Filters previously listed: '+filters) if x)
+            if not components.get('sensor'):components['sensor']=Catalog._infer_sensor(c,train_id,components.get('camera') or '')
+            c.execute('UPDATE trains SET components=? WHERE id=?',(json.dumps(components),train_id))
+    @staticmethod
+    def _infer_sensor(c,train_id,camera):
+        """Color if the train's raw lights (or, failing that, its camera's) carry a Bayer pattern; mono if they carry none."""
+        bayer="(raw LIKE '%\"BAYERPAT\"%' OR raw LIKE '%\"BAYER_PATTERN\"%' OR raw LIKE '%\"COLORTYP\"%')"
+        for where,value in (('train_id=?',train_id),('camera=?',camera)):
+            if where=='camera=?' and not camera:continue
+            total,color=c.execute(f"SELECT COUNT(*),SUM({bayer}) FROM frames WHERE kind='LIGHT' AND stage='RAW' AND unregistered=0 AND {where}",(value,)).fetchone()
+            if total:return 'color' if color else 'mono'
+        return ''
+    def set_train_sensor(self,data):
+        train_id=data.get('train_id');sensor=str(data.get('sensor') or '')
+        if type(train_id) is not int:raise ValueError('Choose an optical train')
+        if sensor not in ('',*SENSORS):raise ValueError('Sensor must be mono, color or unknown')
+        with self.connect() as c:
+            row=c.execute('SELECT components FROM trains WHERE id=?',(train_id,)).fetchone()
+            if row is None:raise ValueError('Unknown optical train')
+            components=json.loads(row['components'])|{'sensor':sensor}
+            c.execute('UPDATE trains SET components=? WHERE id=?',(json.dumps(components),train_id))
+        return {'train_id':train_id,'sensor':sensor}
     def _migrate_images(self, c):
         if 'image_index' in {r[1] for r in c.execute('PRAGMA table_info(frames)')}:
             return
@@ -336,9 +366,12 @@ class Catalog:
     def add_train(self,data):
         if not str(data.get('name','')).strip():
             raise ValueError('An optical train needs a name')
-        keys = ['telescope','mount','camera','filter_wheel','filters','guide_scope','guide_camera','focuser','rotator','notes']
+        # Filters are not part of a train: they change between lights and are recorded per frame.
+        keys = ['telescope','mount','camera','sensor','filter_wheel','guide_scope','guide_camera','focuser','rotator','notes']
+        sensor=str(data.get('sensor') or '')
+        if sensor not in ('',*SENSORS):raise ValueError('Sensor must be mono, color or unknown')
         with self.connect() as c:
-            cursor = c.execute('INSERT INTO trains(name,components) VALUES(?,?)', (str(data['name']).strip(),json.dumps({k:str(data.get(k,'')) for k in keys})))
+            cursor = c.execute('INSERT INTO trains(name,components) VALUES(?,?)', (str(data['name']).strip(),json.dumps({k:str(data.get(k) or '') for k in keys})))
             return cursor.lastrowid
     def asset_library(self):
         from .assets import library
@@ -410,7 +443,7 @@ class Catalog:
             train=c.execute('SELECT components FROM trains WHERE id=?',(train_id,)).fetchone()
             if train is None:raise ValueError('Unknown optical train')
             chosen=json.loads(train['components'])
-            conflicts=[k for k,v in suggestion['components'].items() if v and chosen.get(k)!=v]
+            conflicts=[k for k,v in suggestion['components'].items() if v and chosen.get(k)!=v]+(['sensor'] if sensor_conflict(suggestion,chosen) else [])
             if conflicts:raise ValueError('Optical train conflicts with detected '+', '.join(conflicts))
             c.execute('INSERT INTO train_defaults VALUES(?,?) ON CONFLICT(signature) DO UPDATE SET train_id=excluded.train_id',(key,train_id))
         return {'train_id':train_id,'assigned':self.apply_train_defaults()}
