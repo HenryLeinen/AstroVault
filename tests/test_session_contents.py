@@ -10,14 +10,16 @@ from astrovault.wbpp import PathIndex, is_log, parse
 from test_catalog import fits
 
 
-def xisf(path, **headers):
+def xisf(path, extra_images=(), **headers):
     path.parent.mkdir(parents=True, exist_ok=True)
     data = {'IMAGETYP': 'LIGHT', 'OBJECT': 'M 31', 'DATE-OBS': '2026-10-30T23:00:00', 'EXPTIME': 300,
             'INSTRUME': 'Camera A', 'TELESCOP': 'Newton', 'FILTER': 'Ha', 'GAIN': 100, 'OFFSET': 20,
             'XBINNING': 1, 'YBINNING': 1, 'CCD-TEMP': -10, 'READMODE': 'Mode 1'} | headers
     keywords = ''.join(f'<FITSKeyword name="{k}" value="{v}" comment=""/>' for k, v in data.items() if v is not None)
     xml = ('<?xml version="1.0"?><xisf version="1.0" xmlns="http://www.pixinsight.com/xisf">'
-           f'<Image geometry="2:2:1" sampleFormat="Float32" location="attachment:4096:16">{keywords}</Image></xisf>').encode()
+           f'<Image id="integration" geometry="2:2:1" sampleFormat="Float32" location="attachment:4096:16">{keywords}</Image>'
+           + ''.join(f'<Image id="{name}" geometry="2:2:1" sampleFormat="UInt8" location="attachment:4096:4"/>' for name in extra_images)
+           + '</xisf>').encode()
     path.write_bytes(b'XISF0100' + struct.pack('<I', len(xml)) + b'\0' * 4 + xml)
     return path
 
@@ -116,7 +118,9 @@ class SessionContentsTests(unittest.TestCase):
             xisf(r / f'M31/WBPP/registered/L/m31_{i:04}_c_cc_r.xisf', OBJECT='M 31', FILTER='L', **{'DATE-OBS': f'2026-10-30T21:{10 + i}:00'})
         xisf(r / 'M31/WBPP/master/masterLight_BIN-1_EXPOSURE-300.00s_FILTER-L_mono.xisf', IMAGETYP='Master Light', FILTER='L', NCOMBINE=4)
         xisf(r / 'M31/WBPP/master/masterLight_BIN-1_EXPOSURE-300.00s_FILTER-L_mono_autocrop.xisf', IMAGETYP='Master Light', FILTER='L', NCOMBINE=4)
-        xisf(r / 'M31/WBPP/master/masterFlat_BIN-1_FILTER-L_mono.xisf', IMAGETYP='Master Flat', OBJECT=None, FILTER='L', EXPTIME=2, NCOMBINE=2)
+        # WBPP masters carry rejection maps as further images without filter or exposure.
+        xisf(r / 'M31/WBPP/master/masterFlat_BIN-1_FILTER-L_mono.xisf', ('rejection_low', 'rejection_high'), IMAGETYP='Master Flat', OBJECT=None, FILTER='L', EXPTIME=2, NCOMBINE=2)
+        xisf(r / 'M31/WBPP/master/masterFlat_BIN-1_FILTER-R_mono.xisf', ('rejection_low',), IMAGETYP='Master Flat', OBJECT=None, FILTER='R', EXPTIME=2, NCOMBINE=2)
         xisf(r / 'M42/stack/masterLight_FILTER-Ha.xisf', IMAGETYP='Master Light', OBJECT='M 42', FILTER='Ha', NCOMBINE=10, EXPTIME=120)
         windows = 'E:\\My Archive\\'
         lines = ['[2026-11-01 10:00:00] Weighted Batch Preprocessing Script v2.8.4']
@@ -124,6 +128,7 @@ class SessionContentsTests(unittest.TestCase):
         lines += [f'[2026-11-01 10:00:02]   {windows}Unsorted\\lights\\u_0000.fits',
                   f'[2026-11-01 10:00:03] Frame excluded (weight): {windows}Unsorted\\lights\\u_0001.fits',
                   f'[2026-11-01 10:00:04] Master flat: {windows}M31\\WBPP\\master\\masterFlat_BIN-1_FILTER-L_mono.xisf',
+                  f'[2026-11-01 10:00:04] Master flat: {windows}M31\\WBPP\\master\\masterFlat_BIN-1_FILTER-R_mono.xisf',
                   f'[2026-11-01 10:00:05] Master light: {windows}M31\\WBPP\\master\\masterLight_BIN-1_EXPOSURE-300.00s_FILTER-L_mono.xisf']
         (r / 'M31/WBPP/logs').mkdir(parents=True)
         (r / 'M31/WBPP/logs/20261101.log').write_text('\n'.join(lines))
@@ -183,7 +188,10 @@ class SessionContentsTests(unittest.TestCase):
     def test_session_contents_show_evidence_ambiguity_and_multiple_stacks(self):
         m31 = self.session('M 31', '2026-10-30')['association']
         flat = next(c for c in m31['calibration'] if c['kind'] == 'FLAT')
-        self.assertEqual((flat['status'], flat['chosen'][0]['name']), ('documented', 'masterFlat_BIN-1_FILTER-L_mono.xisf'))
+        # Only the L flat's integration image: no rejection maps and no flats of other filters from the same log.
+        self.assertEqual((flat['status'], [c['name'] for c in flat['chosen']]), ('documented', ['masterFlat_BIN-1_FILTER-L_mono.xisf']))
+        flat_images = [f for f in self.snapshot['frames'] if f['path'].endswith('masterFlat_BIN-1_FILTER-L_mono.xisf')]
+        self.assertEqual(sorted(f['image_name'] for f in flat_images), ['integration', 'rejection_high', 'rejection_low'])
         dark = next(c for c in m31['calibration'] if c['kind'] == 'DARK')
         self.assertEqual(dark['status'], 'ambiguous')
         self.assertEqual((len(dark['alternatives']), dark['equal_count'], dark['candidate_count']), (2, 2, 2))

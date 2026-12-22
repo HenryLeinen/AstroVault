@@ -3,8 +3,12 @@
 ## Unreleased
 
 - Optical trains no longer include filters. A train is now either **monochrome** or **color** (one-shot color); filters stay a property of each light frame, so one mono train covers all its filters. Detected configurations show the sensor (color when the headers carry a Bayer pattern, otherwise probably monochrome) and list the filters used only for reference. A default train marked monochrome is refused for a configuration with a Bayer pattern. Saved trains get a sensor selector. On upgrade, filter lists stored in existing trains move to their notes and each train's sensor is set from its raw lights.
+- Ask AI can answer which calibration frames, stacks and processed results belong to a session (new session-contents lookup). Before, such questions ran for minutes without an answer, because calibration frames have no target name to search by.
+- Ask AI now prefers `qwen3-vl:8b-instruct` when it is installed: on the same archive questions it was about 4× faster (51 s instead of 240 s for six questions) and as accurate. `qwen3-vl:8b` is still used when it is the only one installed, and `ASTROVAULT_AI_MODEL` overrides both.
+- The model's reasoning per step is capped (`ASTROVAULT_AI_MAX_OUTPUT`, default 4096 tokens); a reply without an answer is retried once with a request to answer directly. Numbers in answers must come from a lookup, and searches accept a single night.
 - Navigation: **Image gallery** is now **Browse images** and **Image catalog** is now **Processed outputs**, and both page descriptions say what each one is for (browse every file with the full viewer, or assign trains and sessions to stacked/processed outputs in bulk). Sessions & campaigns moved above them so the three image views are listed together.
 - Browse images shows **Manage in Processed outputs →** when its stage filter is MASTER or PROCESSED (or **Manage in Calibration library →** for calibration masters). It opens that page with the same search, type, stage and optical-train filters. Rows in Processed outputs and Calibration library have an **Open viewer** button; clicking the thumbnail still works too.
+- Fix: session contents showed the rejection maps stored inside WBPP master files as extra calibration frames, so each filter listed every master flat of the log and every master appeared twice. Only a master's integration image is used now.
 
 ## 0.13.0
 

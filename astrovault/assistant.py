@@ -20,30 +20,40 @@ from pathlib import Path
 from .proposal import propose
 
 OLLAMA_URL = os.environ.get('ASTROVAULT_OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
-MODEL = os.environ.get('ASTROVAULT_AI_MODEL', 'qwen3-vl:8b')
+MODEL = os.environ.get('ASTROVAULT_AI_MODEL') or None  # None: the first installed of PREFERRED
+# The instruct variant answers about 4x faster than the thinking variant and was as accurate on archive questions.
+PREFERRED = ('qwen3-vl:8b-instruct', 'qwen3-vl:8b')
 CONTEXT = int(os.environ.get('ASTROVAULT_AI_CONTEXT', '16384'))
 MAX_STEPS = 8
 MAX_RESULT = 6000
 MAX_CONVERSATIONS = 100
 # Working-memory budget: rough token estimate for text, a fixed cost per attached preview, and room
 # for the model's reasoning and answer (this model can think for 3,000 tokens before replying).
+MAX_OUTPUT = int(os.environ.get('ASTROVAULT_AI_MAX_OUTPUT', '4096'))  # reasoning + answer per step; stops runaway thinking
 CHARS_PER_TOKEN = 3.0
 IMAGE_TOKENS = 1500
 RESERVED_TOKENS = 4500 + 1500  # reasoning and answer, plus system prompt and tool definitions
 MAX_MESSAGE = 8000
 METRICS = ('hfr', 'fwhm', 'eccentricity', 'stars', 'guiding_rms')
 
+NUDGE = ('Stop reasoning now and answer the question directly from the information above, briefly. '
+         'If the information is not enough, say exactly what is missing.')
+
 SYSTEM = """You are the assistant inside AstroVault, a local catalog of the user's own astrophotography archive.
 Answer questions about their targets, observing nights, frames, equipment and image quality.
 
 Rules:
 - Use the tools for every fact about the archive. Never invent counts, dates, hours or metric values.
+- Every number in your answer must appear in a tool result. If the result you have does not contain the number asked for
+  (for example hours per filter for one year), call the more specific tool (find_frames with filter and nights) instead of estimating.
 - If a tool returns nothing, say so plainly and suggest how the user could check (for example a different target spelling).
 - Kinds: LIGHT, DARK, FLAT, BIAS, DARKFLAT. Stages: RAW (single subs), INTERMEDIATE, MASTER (stacked results).
 - HFR and FWHM: lower is sharper. Eccentricity: 0 is round, above ~0.5 is visibly elongated. More detected stars usually means clearer sky.
   Guiding RMS is in arcseconds when recorded. Values are only comparable within one night, filter and setup.
 - HFR and FWHM are stored as recorded by the capture software, normally in pixels: never call them arcseconds unless a unit says so.
 - Filter names: L or Lum is luminance (not infrared); R, G, B are colour; Ha, OIII, SII are narrowband; names like L-Extreme or L-eNhance are dual-band filters.
+- For calibration, stacks or processed results of a session, use session_contents: calibration frames usually have no target name,
+  so searching frames by target does not find them.
 - To judge what an image shows (clouds, trails, gradients, framing, the object itself), call look_at_frame and describe what you see.
   A preview is a small auto-stretched JPEG: do not claim fine detail it cannot show.
 - This is an ongoing conversation: earlier questions, your lookups and their results are above. Reuse them for follow-up
@@ -76,6 +86,8 @@ TOOLS = [
     {'name': 'frame_details', 'description': 'All recorded information about one frame, including selected FITS/XISF header keywords.',
      'parameters': {'type': 'object', 'properties': {'frame_id': {'type': 'integer'}}, 'required': ['frame_id']}},
     {'name': 'assess_session', 'description': 'Statistical stacking proposal for the raw lights of one target on one night: which frames are clear outliers (fewer stars, softer, elongated, poor guiding) and why.',
+     'parameters': {'type': 'object', 'properties': {'target': {'type': 'string'}, 'night': {'type': 'string', 'description': 'YYYY-MM-DD'}}, 'required': ['target', 'night']}},
+    {'name': 'session_contents', 'description': 'What belongs to an observing session: the calibration used or matched for its lights (flats per filter, darks per exposure, bias) with how certain each match is, the stacked masters made from its lights with their integration, processed results, WBPP logs and open warnings.',
      'parameters': {'type': 'object', 'properties': {'target': {'type': 'string'}, 'night': {'type': 'string', 'description': 'YYYY-MM-DD'}}, 'required': ['target', 'night']}},
     {'name': 'look_at_frame', 'description': 'Look at an auto-stretched preview image of a frame. Use this to answer what an image shows or whether it has visible problems.',
      'parameters': {'type': 'object', 'properties': {'frame_id': {'type': 'integer'}}, 'required': ['frame_id']}},
@@ -130,6 +142,7 @@ class Assistant:
     def __init__(self, catalog, thumbnailer):
         self.catalog = catalog
         self.thumbnailer = thumbnailer
+        self.model = MODEL or PREFERRED[0]
 
     # --- Ollama -------------------------------------------------------------
     def status(self):
@@ -137,14 +150,17 @@ class Assistant:
             with urllib.request.urlopen(OLLAMA_URL + '/api/tags', timeout=3) as r:
                 models = [m['name'] for m in json.load(r).get('models', [])]
         except (OSError, ValueError) as error:
-            return {'available': False, 'model': MODEL, 'error': f'Ollama is not reachable at {OLLAMA_URL} ({error}). Start it with: ollama serve'}
-        if MODEL not in models and MODEL + ':latest' not in models:
-            return {'available': False, 'model': MODEL, 'error': f'Model {MODEL} is not installed. Run: ollama pull {MODEL}', 'installed': models}
-        return {'available': True, 'model': MODEL}
+            return {'available': False, 'model': MODEL or PREFERRED[0], 'error': f'Ollama is not reachable at {OLLAMA_URL} ({error}). Start it with: ollama serve'}
+        installed = lambda name: name in models or name + ':latest' in models
+        model = MODEL or next((m for m in PREFERRED if installed(m)), PREFERRED[0])
+        if not installed(model):
+            return {'available': False, 'model': model, 'error': f'Model {model} is not installed. Run: ollama pull {model}', 'installed': models}
+        self.model = model
+        return {'available': True, 'model': model}
 
     def _stream(self, messages):
-        body = {'model': MODEL, 'messages': messages, 'stream': True, 'tools': [{'type': 'function', 'function': t} for t in TOOLS],
-                'options': {'temperature': 0.2, 'num_ctx': CONTEXT}}
+        body = {'model': self.model, 'messages': messages, 'stream': True, 'tools': [{'type': 'function', 'function': t} for t in TOOLS],
+                'options': {'temperature': 0.2, 'num_ctx': CONTEXT, 'num_predict': MAX_OUTPUT}}
         request = urllib.request.Request(OLLAMA_URL + '/api/chat', json.dumps(body).encode(), {'Content-Type': 'application/json'})
         try:
             response = urllib.request.urlopen(request, timeout=600)
@@ -258,15 +274,20 @@ class Assistant:
         else:
             identifier, stored, created = uuid.uuid4().hex, [], None
             title = ' '.join(question.split())[:80]
+        state = self.status()
+        if not state['available']:
+            raise ValueError(state['error'])
         emit({'type': 'conversation', 'id': identifier, 'title': title})
         turn = max((m['turn'] for m in stored), default=0) + 1
         stored = list(stored)
         stored.append({'role': 'user', 'content': self._context(data.get('context')) + question.strip(), 'display': question.strip(), 'turn': turn})
-        looked, steps, images = [], [], {}
+        looked, steps, images, nudged = [], [], {}, False
         for step in range(MAX_STEPS):
             content, thinking, calls, usage = '', 0, [], None
             emit({'type': 'status', 'text': 'Thinking…' if step == 0 else 'Thinking about the results…'})
             messages, note = self._prompt(stored, turn, images)
+            if nudged:
+                messages.append({'role': 'user', 'content': NUDGE})
             for chunk in self._stream([{'role': 'system', 'content': SYSTEM + note}] + messages):
                 message = chunk.get('message', {})
                 if message.get('thinking'):
@@ -281,8 +302,14 @@ class Assistant:
                     raise ValueError('Ollama: ' + str(chunk['error']))
                 if chunk.get('done'):
                     usage = chunk.get('prompt_eval_count')
+            answer = re.sub(r'<think>.*?</think>', '', content, flags=re.S).strip()
+            if not calls and not answer and not nudged:
+                # The model reasoned until its output limit (or stopped) without answering: ask once for a direct answer.
+                nudged = True
+                emit({'type': 'status', 'text': 'Asking the model for a direct answer…'})
+                continue
             if not calls:
-                answer = re.sub(r'<think>.*?</think>', '', content, flags=re.S).strip() or 'The model returned no answer. Try rephrasing the question.'
+                answer = answer or 'The model did not reach an answer. Try a narrower question, e.g. name the target and night.'
                 stored.append({'role': 'assistant', 'content': answer, 'turn': turn, 'final': True, 'steps': steps, 'frames': looked})
                 self._save(identifier, title, stored, created)
                 emit({'type': 'answer', 'text': answer, 'frames': looked, 'memory': {'used': usage, 'size': CONTEXT}})
@@ -336,7 +363,8 @@ class Assistant:
             # Ignoring an unknown option would silently widen the search; let the model correct the call.
             raise ValueError(f'Unknown option(s) {", ".join(sorted(set(args) - set(schema)))} for {name}. Allowed: {", ".join(schema) or "none"}')
         tools = {'archive_overview': self.archive_overview, 'list_targets': self.list_targets, 'list_sessions': self.list_sessions,
-                 'find_frames': self.find_frames, 'frame_details': self.frame_details, 'assess_session': self.assess_session}
+                 'find_frames': self.find_frames, 'frame_details': self.frame_details, 'assess_session': self.assess_session,
+                 'session_contents': self.session_contents}
         if name == 'look_at_frame':
             return self.look_at_frame(args)
         if name not in tools:
@@ -446,6 +474,34 @@ class Assistant:
         return {'target_matches': sorted({f.get('target') or '' for f in rows}), 'lights': len(rows),
                 'compared': sum(1 for f in rows if result[f['id']]['compared']), 'proposed_exclusions': len(flagged), 'frames': flagged[:40],
                 'note': 'Comparison is within the same night, filter, exposure and camera. Frames without metrics cannot be judged; visual problems need look_at_frame.'}
+
+    def session_contents(self, args):
+        night = args.get('night')
+        if not isinstance(night, str) or not night:
+            raise ValueError('Give the night as YYYY-MM-DD')
+        sessions = [s for s in self.catalog.snapshot()['sessions'] if _match(s['target'], args.get('target')) and s.get('night') == night]
+        if not sessions:
+            return {'sessions': 0, 'note': 'No session for this target and night. Use list_sessions to find exact names and nights.'}
+        def frame(c):
+            return {k: v for k, v in {'file': c.get('name'), 'stage': c.get('stage'), 'filter': c.get('filter'), 'exposure_s': c.get('exposure'),
+                                      'night': c.get('night'), 'folder': c.get('folder'), 'reason': c.get('reason'),
+                                      'frames_in_set': c.get('count') if (c.get('count') or 1) > 1 else None}.items() if v not in (None, '')}
+        out = []
+        for s in sessions:
+            a = s.get('association') or {}
+            out.append({'target': s['target'], 'night': s['night'], 'train': s.get('train'), 'lights': s.get('count'),
+                        'calibration_status': a.get('calibration_status'),
+                        'calibration': [{'kind': c['kind'], 'for': c['label'], 'status': c['status'], 'evidence': c.get('evidence'), 'required': c.get('required'),
+                                         'used': [frame(x) for x in c.get('chosen', [])[:6]],
+                                         **({'other_candidates': len(c['alternatives'])} if c.get('alternatives') else {})} for c in a.get('calibration', [])],
+                        'stacks': [{'file': Path(x['path']).name, 'filter': x.get('filter'), 'level': x.get('level'), 'input_frames': x.get('input_count'),
+                                    'integration_hours': _hours(x['integration_seconds']) if x.get('integration_seconds') else None} for x in a.get('stacks', [])[:12]],
+                        'processed_results': len(a.get('processed', [])), 'same_target_results': len(a.get('target_processed', [])),
+                        'wbpp_logs': a.get('logs', []), 'warnings': a.get('warnings', [])})
+        return {'sessions': len(out), 'details': out,
+                'status_meaning': {'confirmed': 'linked by the user', 'documented': 'named in the WBPP log of a stack of these lights',
+                                   'matched': 'chosen automatically as the best compatible set', 'ambiguous': 'several equally good candidates',
+                                   'missing': 'nothing compatible found'}}
 
     def look_at_frame(self, args):
         frame = self._frame(args.get('frame_id'))

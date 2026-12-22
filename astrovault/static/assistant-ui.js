@@ -4,7 +4,7 @@
 const ASSISTANT_KEY='astrovault-assistant-conversation';
 const assistantState={messages:[],frameId:null,busy:false,status:null,conversationId:null,conversations:[],memory:null};
 try{assistantState.conversationId=localStorage.getItem(ASSISTANT_KEY);}catch(e){}
-const assistantToolLabels={archive_overview:'Reading archive totals',list_targets:'Looking up targets',list_sessions:'Looking up sessions',find_frames:'Searching frames',frame_details:'Reading frame details',assess_session:'Checking session statistics',look_at_frame:'Looking at the image'};
+const assistantToolLabels={archive_overview:'Reading archive totals',list_targets:'Looking up targets',list_sessions:'Looking up sessions',find_frames:'Searching frames',frame_details:'Reading frame details',assess_session:'Checking session statistics',session_contents:'Reading session contents',look_at_frame:'Looking at the image'};
 
 function assistantMarkdown(text){
   const inline=s=>esc(s).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/`([^`]+)`/g,'<code>$1</code>').replace(/#(\d{1,9})\b/g,'<button class="link" data-assistant-frame="$1">#$1</button>');

@@ -163,7 +163,9 @@ class Associator:
                     f = self.valid[i]
                     if _raw_light(f) and _fits_stack(profile, f):
                         (excluded if was_excluded else inputs).add(i)
-                    elif f['kind'] in CALIBRATION and f['stage'] == 'MASTER' and not was_excluded:
+                    # Only the integration image of a master: WBPP .xisf masters also hold rejection maps
+                    # (rejection_low/high, slope) without filter or exposure, which would match every filter.
+                    elif f['kind'] in CALIBRATION and f['stage'] == 'MASTER' and not was_excluded and not f['image_index']:
                         if f['kind'] != 'FLAT' or _fits_stack({'filter': profile['filter'], 'binning': profile['binning'],
                                                                 'exposure': None, 'camera': profile['camera']}, f):
                             calibration.add(i)

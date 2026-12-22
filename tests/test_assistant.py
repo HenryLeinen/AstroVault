@@ -15,13 +15,13 @@ from test_catalog import fits
 
 class FakeOllama:
     """Replays scripted chat replies and records the requests the assistant sends."""
-    def __init__(self, replies):
+    def __init__(self, replies, installed=None):
         self.replies, self.requests = list(replies), []
-        owner, installed = self, assistant.MODEL
+        owner, installed = self, installed or [assistant.MODEL or assistant.PREFERRED[0]]
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args): pass
             def do_GET(self):
-                body = json.dumps({'models': [{'name': installed}]}).encode()
+                body = json.dumps({'models': [{'name': name} for name in installed]}).encode()
                 self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
             def do_POST(self):
                 owner.requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
@@ -74,6 +74,33 @@ class AssistantTests(unittest.TestCase):
         self.assertEqual((details['filter'], details['header']['FILTER']), ('Ha', 'Ha'))
         for name, args in [('frame_details', {'frame_id': 'x'}), ('frame_details', {'frame_id': 999999}), ('nope', {}), ('assess_session', {'target': 'M 31'})]:
             with self.assertRaises(ValueError): self.ai.run_tool(name, args)
+
+    def test_session_contents_lists_calibration_per_filter_and_exposure(self):
+        for i in range(2):
+            fits(self.root / f'flat_{i}.fits', IMAGETYP='FLAT', OBJECT=None, FILTER='L', EXPTIME=2)
+        self.cat.scan()
+        night = next(f['night'] for f in self.cat.frames() if f['target'] == 'M 31')
+        result, _ = self.ai.run_tool('session_contents', {'target': 'M 31', 'night': night})
+        details = result['details'][0]
+        self.assertEqual((result['sessions'], details['lights']), (1, 7))
+        flat = next(c for c in details['calibration'] if c['kind'] == 'FLAT')
+        self.assertEqual((flat['for'], flat['status']), ('L', 'matched'))
+        self.assertEqual([(u['stage'], u['frames_in_set']) for u in flat['used']], [('RAW', 2)])
+        self.assertIn('documented', result['status_meaning'])
+        self.assertEqual(self.ai.run_tool('session_contents', {'target': 'M 31', 'night': '1999-01-01'})[0]['sessions'], 0)
+
+    def test_empty_reply_is_retried_once_with_a_request_to_answer(self):
+        fake = FakeOllama([{'role': 'assistant', 'content': ''}, {'role': 'assistant', 'content': 'Direct answer.'}])
+        try: events = self.ask(fake, 'Hard question?')
+        finally: fake.close()
+        self.assertEqual(events[-1]['text'], 'Direct answer.')
+        self.assertEqual(fake.requests[1]['messages'][-1]['content'], assistant.NUDGE)
+        self.assertEqual(fake.requests[0]['options']['num_predict'], assistant.MAX_OUTPUT)
+        fake = FakeOllama([{'role': 'assistant', 'content': ''}, {'role': 'assistant', 'content': ''}])
+        try: events = self.ask(fake, 'Impossible?')
+        finally: fake.close()
+        self.assertIn('did not reach an answer', events[-1]['text'])
+        self.assertEqual(len(fake.requests), 2)
 
     def test_look_at_frame_refuses_files_outside_roots(self):
         self.cat.unregister_roots(all_roots=True)
@@ -175,6 +202,24 @@ class AssistantTests(unittest.TestCase):
         try:
             with mock.patch.object(assistant, 'OLLAMA_URL', fake.url), mock.patch.object(assistant, 'MODEL', 'other:1b'):
                 self.assertIn('ollama pull other:1b', self.ai.status()['error'])
+        finally: fake.close()
+
+    def test_installed_preferred_model_is_used_unless_one_is_configured(self):
+        for installed, configured, expected in [(['qwen3-vl:8b', 'qwen3-vl:8b-instruct'], None, 'qwen3-vl:8b-instruct'),
+                                                (['qwen3-vl:8b'], None, 'qwen3-vl:8b'),
+                                                (['qwen3-vl:8b', 'qwen3-vl:8b-instruct'], 'qwen3-vl:8b', 'qwen3-vl:8b')]:
+            fake = FakeOllama([{'role': 'assistant', 'content': 'ok'}], installed)
+            try:
+                with mock.patch.object(assistant, 'OLLAMA_URL', fake.url), mock.patch.object(assistant, 'MODEL', configured):
+                    self.assertEqual(self.ai.status()['model'], expected)
+                    self.ai.chat({'question': 'hi'}, lambda e: None)
+            finally: fake.close()
+            self.assertEqual(fake.requests[0]['model'], expected)
+        fake = FakeOllama([], ['llava:7b'])
+        try:
+            with mock.patch.object(assistant, 'OLLAMA_URL', fake.url), mock.patch.object(assistant, 'MODEL', None):
+                self.assertIn('ollama pull qwen3-vl:8b-instruct', self.ai.status()['error'])
+                with self.assertRaises(ValueError): self.ai.chat({'question': 'hi'}, lambda e: None)
         finally: fake.close()
 
     def test_http_stream_and_single_turn_lock(self):
