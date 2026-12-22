@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Navigation: **Image gallery** is now **Browse images** and **Image catalog** is now **Processed outputs**, and both page descriptions say what each one is for (browse every file with the full viewer, or assign trains and sessions to stacked/processed outputs in bulk). Sessions & campaigns moved above them so the three image views are listed together.
+
 ## 0.13.0
 
 - **✦ Ask AI**: a chat with a local vision model (Ollama, default `qwen3-vl:8b`) that answers questions about your archive from read-only catalog lookups and can look at frame previews. Open it from the corner button or from the image viewer to ask about that image. Answers stream in while the model works; nothing leaves the computer. Conversations are stored in the catalog database with the lookups behind each answer, so follow-up questions ("which of those nights…") reuse earlier results, and earlier chats can be reopened after a reload or from another device.
