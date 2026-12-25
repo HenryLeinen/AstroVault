@@ -63,7 +63,7 @@ function reviewSectionOpen(kind,pending){reviewSections[kind]??=Object.hasOwn(re
 function reviewRemember(kind,open){reviewSections[kind]=reviewSectionChoices[kind]=open;try{localStorage.setItem(REVIEW_SECTIONS_KEY,JSON.stringify(reviewSectionChoices));}catch(error){}}
 function reviewSection(kind,label,{items,unreviewed,suggestions},body){
  const noun=reviewNoun(kind),counts=[items&&tag(`${items} ${noun}${items===1?'':'s'}`),unreviewed&&tag(unreviewed+' not reviewed','amber'),suggestions&&tag(`${suggestions} possible duplicate${suggestions===1?'':'s'}`,'amber')].filter(Boolean).join(' ')||'<span class="hint">None</span>';
- return `<details class="panel review-section" data-review-section="${kind}" ${reviewSectionOpen(kind,!!(unreviewed||suggestions))?'open':''}><summary><h2>${esc(label)}</h2> ${counts}</summary>${body}</details>`;}
+ return `<details class="panel fold-section review-section" data-review-section="${kind}" ${reviewSectionOpen(kind,!!(unreviewed||suggestions))?'open':''}><summary><h2>${esc(label)}</h2> ${counts}</summary>${body}</details>`;}
 function drawEquipmentReview(){
  const d=reviewData;if(!d||!$('#review-root'))return;const s=d.summary;
  $('#review-summary').innerHTML=`${tag(s.names+' reported names')} ${tag(s.confirmed+' confirmed',s.confirmed?'green':'')} ${tag(s.unreviewed+' not reviewed',s.unreviewed?'amber':'green')} ${tag(d.suggestions.length+' possible duplicates',d.suggestions.length?'amber':'')} <button data-review-sections="open">Expand all</button><button data-review-sections="">Collapse all</button> <button data-page="trains">Step 2 · Optical trains →</button>`;
