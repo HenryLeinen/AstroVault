@@ -10,6 +10,7 @@
 - Categories in the equipment review can be collapsed. Those with names left to review start open, and the browser remembers what you open or close.
 - **Split by camera** in the equipment review, for devices that share one reported name, such as two filter wheels of one brand. Each camera is assigned to a device; for filter wheels a small and a medium one are proposed from the sensor size. Optical trains, defaults and future scans follow the rule.
 - Optical-train detection groups frames by confirmed device, so one setup reported under two names becomes one configuration; it takes over the default train of its name variants, and defaults assign the frames of all variants. The Optical trains page shows which names are not reviewed yet. A camera sensor set in the review is firm evidence when choosing a default train.
+- Saved optical trains can be removed on the Optical trains page. Images assigned to a removed train become unassigned, and its defaults are deleted.
 - Sections on the Settings page can be collapsed. They start collapsed, and the browser remembers what you open or close.
 - **Catalog coverage** shows in each badge how many objects can be reached from your home position, for example `110 (90 from home)`. Set the position and the lowest usable altitude (20° by default) in Settings, or fill the position in from your image headers. Object declinations from OpenNGC are bundled; nothing is looked up online.
 

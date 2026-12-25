@@ -258,6 +258,11 @@ def make_handler(catalog, allowed_hosts=()):
                 elif path=='/api/todo-settings': value=catalog.configure_todos(data)
                 elif path=='/api/train-default': value=catalog.set_train_default(data)
                 elif path=='/api/trains': value=catalog.add_train(data)
+                elif path=='/api/train-remove':
+                    with lock:
+                        if state['running']:
+                            return self.respond(409,{'error':'Wait for the current scan before removing an optical train'})
+                        value=catalog.remove_train(data)
                 elif path=='/api/train-sensor': value=catalog.set_train_sensor(data)
                 elif path=='/api/equipment-review': value=catalog.review_equipment(data)
                 elif path=='/api/equipment-research':

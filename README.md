@@ -279,6 +279,8 @@ Enable **Use as default** when saving a suggestion, or choose an existing compat
 
 Matching uses the exact reported equipment combination, including which components are missing. Additional reported equipment produces a different configuration. A signature does not contain filter selection, target or date. Thus two real setups with identical reported fields cannot be distinguished automatically: use separate profiles and manual assignment if geometry or unreported components differ. A default conflicting with a reported component is rejected.
 
+**Remove train** on a saved optical train deletes it after a confirmation. Its images become unassigned and its default rules are deleted; image files and other trains are not changed. Assign the images to another train in Sessions & campaigns, or choose a new default.
+
 ### Catalog coverage
 
 The new **Catalog coverage** page lists all numbered entries for the selected catalog, in numeric order, with processed-image covers for entries already present in your archive. Unimaged entries have placeholders. The full list is paged in groups of 48 and can be searched or filtered to imaged/missing entries. The header always reports the full catalog's entry count, imaged-entry count and coverage percentage, independently of these display filters:

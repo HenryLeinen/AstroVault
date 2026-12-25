@@ -336,6 +336,18 @@ class Catalog:
             components=json.loads(row['components'])|{'sensor':sensor}
             c.execute('UPDATE trains SET components=? WHERE id=?',(json.dumps(components),train_id))
         return {'train_id':train_id,'sensor':sensor}
+    def remove_train(self,data):
+        """Delete one saved train. Its images become unassigned and its default rules go; image files are not touched."""
+        train_id=data.get('train_id')
+        if type(train_id) is not int:raise ValueError('Choose an optical train')
+        with self.connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            row=c.execute('SELECT name FROM trains WHERE id=?',(train_id,)).fetchone()
+            if row is None:raise ValueError('Unknown optical train')
+            frames=c.execute('UPDATE frames SET train_id=NULL WHERE train_id=?',(train_id,)).rowcount
+            defaults=c.execute('DELETE FROM train_defaults WHERE train_id=?',(train_id,)).rowcount
+            c.execute('DELETE FROM trains WHERE id=?',(train_id,))
+        return {'name':row['name'],'unassigned':frames,'defaults':defaults}
     def _migrate_images(self, c):
         if 'image_index' in {r[1] for r in c.execute('PRAGMA table_info(frames)')}:
             return
@@ -605,7 +617,7 @@ class Catalog:
         return {'id':row['id'],'raw':json.loads(row['raw'] or '{}')}
     def trains(self):
         with self.connect() as c:
-            return [dict(r) | {'components':json.loads(r['components'])} for r in c.execute('SELECT * FROM trains')]
+            return [dict(r) | {'components':json.loads(r['components'])} for r in c.execute('SELECT trains.*,(SELECT COUNT(*) FROM frames WHERE train_id=trains.id AND unregistered=1) AS hidden_images FROM trains')]
     def add_train(self,data):
         if not str(data.get('name','')).strip():
             raise ValueError('An optical train needs a name')

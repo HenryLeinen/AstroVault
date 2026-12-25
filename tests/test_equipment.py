@@ -46,6 +46,21 @@ class EquipmentTests(unittest.TestCase):
         self.image('r.fits',FILTER='R');p=self.image('mount.fits');Path(str(p)+'.json').write_text(json.dumps({'MOUNT':'New mount'}));self.cat.scan()
         self.assertEqual(next(r['train_id'] for r in self.cat.frames() if r['path'].endswith('r.fits')),good)
         self.assertIsNone(next(r['train_id'] for r in self.cat.frames() if r['path'].endswith('mount.fits')))
+    def test_removing_a_train_unassigns_its_images_and_drops_its_defaults(self):
+        self.image('a.fits');self.image('b.fits',CAMERA='X',INSTRUME='Camera B');self.cat.scan()
+        groups={g['components']['camera']:g for g in self.cat.equipment()['suggestions']};ids={}
+        for camera,g in groups.items():
+            ids[camera]=self.cat.add_train({'name':camera,**g['components']});self.cat.set_train_default({'signature':g['signature'],'train_id':ids[camera]})
+        for bad in ({},{'train_id':'1'},{'train_id':999}):
+            with self.assertRaises(ValueError):self.cat.remove_train(bad)
+        self.cat.unregister_roots(all_roots=True);self.assertEqual([t['hidden_images'] for t in self.cat.trains()],[1,1])
+        self.cat.add_root(self.root);self.assertEqual([t['hidden_images'] for t in self.cat.trains()],[0,0])
+        self.assertEqual(self.cat.remove_train({'train_id':ids['Camera A']}),{'name':'Camera A','unassigned':1,'defaults':1})
+        self.assertEqual([t['name'] for t in self.cat.trains()],['Camera B'])
+        self.assertEqual({f['camera']:f['train_id'] for f in self.cat.frames()},{'Camera A':None,'Camera B':ids['Camera B']})
+        self.assertEqual([d['train_id'] for d in self.cat.train_defaults()],[ids['Camera B']])
+        self.cat.scan();self.assertIsNone(next(f['train_id'] for f in self.cat.frames() if f['camera']=='Camera A'))
+        self.cat.snapshot()
     def test_http_equipment_defaults_and_coverage(self):
         import threading
         from http.server import ThreadingHTTPServer
@@ -68,6 +83,8 @@ class EquipmentTests(unittest.TestCase):
             self.assertEqual(request('/api/coverage?catalog=unknown')[0],400)
             self.assertEqual(request('/api/train-default',{'signature':'unknown','train_id':created['result']})[0],400)
             self.assertEqual(request('/api/train-sensor',{'train_id':created['result'],'sensor':'color'}),(200,{'result':{'train_id':created['result'],'sensor':'color'}}))
+            self.assertEqual(request('/api/train-remove',{'train_id':999})[0],400)
+            self.assertEqual(request('/api/train-remove',{'train_id':created['result']})[1]['result']['unassigned'],1)
             self.assertEqual(request('/api/train-sensor',{'train_id':created['result'],'sensor':'rgb'})[0],400)
         finally:server.shutdown();server.server_close();thread.join()
     def test_filters_are_not_part_of_an_optical_train(self):
