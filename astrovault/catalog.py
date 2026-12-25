@@ -11,7 +11,8 @@ from .metadata import SUPPORTED, metadata_records
 from .targets import processed_target, processed_order
 from .quality import METRICS, METADATA_REVISION, enrich
 from .monthly import aggregate as monthly_summary
-from .equipment import SENSORS, canonical, components, default_for, detected, placed, sensor_conflict, signature
+from . import guiding
+from .equipment import COMPONENTS, GUIDE, SENSORS, canonical, component_conflicts, components, default_for, detected, header, placed, sensor_conflict, signature
 from .sessions import associate, compatibility
 from .software import RASTER
 from .paths import within
@@ -77,6 +78,11 @@ class Catalog:
                 c.execute('ALTER TABLE equipment_items ADD COLUMN manual INTEGER NOT NULL DEFAULT 0')
             # One reported name shared by several devices: the camera used with it tells which one it was.
             c.execute('CREATE TABLE IF NOT EXISTS equipment_splits(kind TEXT NOT NULL, raw TEXT NOT NULL, camera TEXT NOT NULL, item_id INTEGER NOT NULL REFERENCES equipment_items(id) ON DELETE CASCADE, PRIMARY KEY(kind,raw,camera))')
+            # PHD2 guide logs: folders outside the archive folders, the parsed logs and the guide setup of each raw light.
+            c.execute('CREATE TABLE IF NOT EXISTS guide_log_folders(path TEXT PRIMARY KEY)')
+            c.execute('CREATE TABLE IF NOT EXISTS guide_logs(path TEXT PRIMARY KEY, mtime INTEGER NOT NULL, size INTEGER NOT NULL, data TEXT NOT NULL)')
+            for name,kind in (('guide_profile','TEXT'),('guide_camera','TEXT'),('guide_focal','REAL'),('guide_match','TEXT')):
+                if name not in columns:c.execute(f'ALTER TABLE frames ADD COLUMN {name} {kind}')
             # Images cataloged before their software tags were read: the next scan reads them again, other files stay unchanged.
             if c.execute("INSERT OR IGNORE INTO catalog_meta VALUES('image_software','1')").rowcount:
                 c.execute('UPDATE frames SET mtime=-1 WHERE present=1 AND ('+' OR '.join('lower(path) LIKE ?' for _ in RASTER)+')',['%'+s for s in sorted(RASTER)])
@@ -467,7 +473,7 @@ class Catalog:
         settings = self.settings()
         started = time.monotonic()
         result = {'indexed':0, 'indexed_records':0, 'unchanged':0, 'errors':[], 'offline_roots':[]}
-        files, online, seen, logs = [], [], set(), set()
+        files, online, seen, logs, guide_logs = [], [], set(), set(), set()
         quality_paths=set(self.quality_exports())
         processed = 0
         def emit(phase, current=None, done=None, total=None):
@@ -497,6 +503,8 @@ class Catalog:
                             if resolved.is_relative_to(base):logs.add(resolved)
                         except OSError:pass
                         continue
+                    if guiding.is_log(p):
+                        guide_logs.add(p);continue
                     if suffix not in SUPPORTED:continue
                     try:
                         resolved = str(p.resolve())
@@ -571,6 +579,8 @@ class Catalog:
         emit('quality')
         result['quality']=enrich(self,quality_paths,progress=lambda path:emit('quality',path))
         result['errors'].extend(result['quality']['errors'])
+        emit('guiding',None,0,None)
+        result['guiding']=self._read_guide_logs(guide_logs,online,result['errors'])
         emit('finishing',None,0,None)
         result['default_train_assignments']=self.apply_train_defaults()
         emit('complete')
@@ -601,6 +611,84 @@ class Catalog:
                 if key not in current and any(Path(key).is_relative_to(base) for base in online):
                     c.execute('DELETE FROM stack_logs WHERE path=?',(key,))
         return report
+    # --- guide setup from PHD2 guide logs -------------------------------------------------------
+    def guide_log_folders(self):
+        with self.connect() as c:return [r[0] for r in c.execute('SELECT path FROM guide_log_folders ORDER BY path')]
+    def add_guide_log_folder(self,path):
+        folder=Path(str(path)).expanduser().resolve()
+        if not folder.is_dir():raise ValueError('Choose an existing folder on the Linux server')
+        if folder==Path(folder.anchor):raise ValueError('Choose the folder that holds the PHD2 logs, not the whole filesystem')
+        if not self._find_guide_logs(folder):raise ValueError('This folder contains no PHD2 guide logs (PHD2_GuideLog_….txt)')
+        with self.connect() as c:c.execute('INSERT OR IGNORE INTO guide_log_folders VALUES(?)',(str(folder),))
+        return self.read_guide_logs()|{'path':str(folder)}
+    def remove_guide_log_folder(self,path):
+        with self.connect() as c:
+            if not c.execute('DELETE FROM guide_log_folders WHERE path=?',(str(path),)).rowcount:raise ValueError('Unknown guide log folder')
+        return self.read_guide_logs()
+    def read_guide_logs(self):
+        errors=[]
+        return self._read_guide_logs(set(),[],errors)|{'errors':errors}
+    @staticmethod
+    def _find_guide_logs(folder):
+        return {Path(directory)/name for directory,_,names in os.walk(folder) for name in names if guiding.is_log(name)}
+    def guide_logs(self):
+        """For Settings: registered folders and what the logs contain."""
+        with self.connect() as c:logs=c.execute('SELECT COUNT(*) FROM guide_logs').fetchone()[0]
+        return {'folders':self.guide_log_folders(),'logs':logs}
+    def _read_guide_logs(self,found,online,errors):
+        """Parse new and changed guide logs, then match all of them with the raw lights. Logs of offline folders are kept."""
+        paths=set();online=list(online)
+        for folder in map(Path,self.guide_log_folders()):
+            if folder.is_dir():paths|=self._find_guide_logs(folder);online.append(folder)
+        for path in found:
+            try:
+                resolved=path.resolve()
+                if any(resolved.is_relative_to(base) for base in online):paths.add(resolved)
+            except OSError:pass
+        with self.connect() as c:
+            known={r['path']:(r['mtime'],r['size']) for r in c.execute('SELECT path,mtime,size FROM guide_logs')}
+            for path in sorted(paths):
+                try:
+                    stat=path.stat()
+                    if known.get(str(path))==(stat.st_mtime_ns,stat.st_size):continue
+                    c.execute('INSERT OR REPLACE INTO guide_logs VALUES(?,?,?,?)',(str(path),stat.st_mtime_ns,stat.st_size,json.dumps(guiding.parse(path))))
+                except (OSError,ValueError) as error:errors.append({'path':str(path),'error':'PHD2 guide log: '+str(error)})
+            current={str(p) for p in paths};bases=[Path(p) for p in (*self.roots(),*self.guide_log_folders())]
+            for key in known:
+                if key not in current and (any(within(key,base) for base in online) or not any(within(key,base) for base in bases)):
+                    c.execute('DELETE FROM guide_logs WHERE path=?',(key,))
+        return self._link_guiding()
+    def _link_guiding(self):
+        from zoneinfo import ZoneInfo
+        with self.connect() as c:logs=[json.loads(r[0]) for r in c.execute('SELECT data FROM guide_logs')]
+        lights=[f for f in self.frames() if f['present'] and not f['scan_error'] and f['kind']=='LIGHT' and f['stage']=='RAW']
+        setups=guiding.match([(f['id'],f['observed'],f['exposure'],header(f).get('FOCALLEN'),f['night'],f['telescope'],f['camera']) for f in lights],logs,ZoneInfo(self.settings()['timezone']))
+        columns=('guide_profile','guide_camera','guide_focal','guide_match');empty=(None,)*4
+        changed=[(*setups.get(f['id'],empty),f['id']) for f in lights if setups.get(f['id'],empty)!=tuple(f[k] for k in columns)]
+        if changed:
+            rules=self._default_rules();before=self._light_configurations() if rules else None
+            with self.connect() as c:c.executemany('UPDATE frames SET guide_profile=?,guide_camera=?,guide_focal=?,guide_match=? WHERE id=?',changed)
+            if rules:self._carry_guided_defaults(rules,before)
+        return {'logs':len(logs),'sessions':sum(map(len,logs)),'lights':len(lights),'matched':sum(s[3]=='time' for s in setups.values()),'same_night':sum(s[3]=='night' for s in setups.values())}
+    def _light_configurations(self):
+        """{raw light id: (signature, signature of its reported names, components)} under the current review."""
+        aliases,_,moves,_,splits=self.equipment_aliases();result={}
+        for f in self.frames():
+            if not f['present'] or f['scan_error'] or f['kind']!='LIGHT' or f['stage']!='RAW':continue
+            reported=components(f);values=canonical(placed(reported,moves),aliases,splits)
+            result[f['id']]=(signature(f,values),signature(f,reported),values)
+        return result
+    def _carry_guided_defaults(self,rules,before):
+        """Knowing the guide setup splits a configuration. The new ones take over its default train, unless that train names other guide equipment."""
+        aliases,_,moves,_,splits=self.equipment_aliases()
+        trains={t['id']:canonical(placed({k:v for k,v in t['components'].items() if k in COMPONENTS},moves),aliases,splits) for t in self.trains()}
+        existing={key for key,_,_ in before.values()};variants={};former={};values={}
+        for key,raw,_ in before.values():variants.setdefault(key,set()).add(raw)
+        for light,(key,_,components_) in self._light_configurations().items():
+            if key in existing or key in rules or light not in before:continue
+            values[key]=components_;former.setdefault(key,set()).add(default_for(rules,before[light][0],variants[before[light][0]]))
+        carried=[(key,next(iter(found))) for key,found in former.items() if len(found)==1 and None not in found]
+        with self.connect() as c:c.executemany('INSERT OR IGNORE INTO train_defaults VALUES(?,?)',[(key,train) for key,train in carried if not any(k in GUIDE for k in component_conflicts(values[key],trains[train]))])
     def stack_logs(self):
         roots=[Path(r) for r in self.roots()]
         with self.connect() as c:
@@ -698,7 +786,7 @@ class Catalog:
             train=c.execute('SELECT components FROM trains WHERE id=?',(train_id,)).fetchone()
             if train is None:raise ValueError('Unknown optical train')
             chosen=json.loads(train['components']);aliases,_,moves,_,splits=self.equipment_aliases();chosen=canonical(placed({k:v for k,v in chosen.items() if k!='sensor'},moves),aliases,splits)|{'sensor':chosen.get('sensor','')}
-            conflicts=[k for k,v in suggestion['components'].items() if v and chosen.get(k)!=v]+(['sensor'] if sensor_conflict(suggestion,chosen) else [])
+            conflicts=component_conflicts(suggestion['components'],chosen)+(['sensor'] if sensor_conflict(suggestion,chosen) else [])
             if conflicts:raise ValueError('Optical train conflicts with detected '+', '.join(conflicts))
             c.execute('INSERT INTO train_defaults VALUES(?,?) ON CONFLICT(signature) DO UPDATE SET train_id=excluded.train_id',(key,train_id))
         return {'train_id':train_id,'assigned':self.apply_train_defaults()}
@@ -893,8 +981,17 @@ class Catalog:
                                   'sessions':len(members),'exposure':sum(x['exposure'] for x in members),
                                   'frame_ids':[i for member in members for i in member['frame_ids']]})
         members=lambda c:[x for x in sess if x['target']==c['target'] and c['first']<=x['night']<=c['last']]
+        # Guide setups by their confirmed names, for each session. PHD2 profiles of one scope count once.
+        aliases,sensors,moves,known_equipment,splits=self.equipment_aliases();guides={}
+        def guide(r):
+            key=(r['guide_profile'],r['guide_camera'],r['camera'])
+            if key not in guides:
+                values=canonical({'guide_scope':key[0],'guide_camera':key[1] or '','camera':aliases.get('camera',{}).get(key[2],key[2])},aliases,splits)
+                guides[key]=' / '.join(v for v in (values['guide_scope'],values['guide_camera']) if v)
+            return guides[key]
+        for g in sess:g['guiding']=sorted({guide(by_id[i]) for i in g['frame_ids'] if by_id[i]['guide_profile']})
         evidence=associate(rows,sess,campaigns,self.links(),self.stack_logs(),settings,self.roots(),source_map,members)
-        return {'stack_logs':evidence['logs'],'equipment':detected(rows,self.trains(),self.train_defaults(),*self.equipment_aliases()),'quality_exports':self.quality_exports(),'settings':self.settings(),'roots':self.roots(),'trains':self.trains(),'frames':rows,'links':self.links(),'processing_records':self.processing_records(),
+        return {'stack_logs':evidence['logs'],'equipment':detected(rows,self.trains(),self.train_defaults(),aliases,sensors,moves,known_equipment,splits),'guide_logs':self.guide_logs(),'quality_exports':self.quality_exports(),'settings':self.settings(),'roots':self.roots(),'trains':self.trains(),'frames':rows,'links':self.links(),'processing_records':self.processing_records(),
                 'targets':list(targets.values()),'sessions':sorted(sess,key=lambda x:x['night'],reverse=True),'campaigns':campaigns,
                 'stats':{'exposure':sum(r['exposure'] or 0 for r in lights),'raw_lights':len(lights),'sessions':len(sess),
                          'nights':len({r['night'] for r in lights if r['night']}),'targets':len(targets),'years':years,'monthly':monthly_summary(lights),

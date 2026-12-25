@@ -9,8 +9,9 @@ function sensorSummary(g){if(g.sensor_evidence==='confirmed')return `${sensorLab
 function confirmedName(key,value,camera=''){const split=db.equipment?.splits?.[key]?.[value];if(split&&Object.hasOwn(split,camera))return split[camera];return (db.equipment?.aliases?.[key]||{})[value]||value;}
 // A mount that headers report as telescope counts as a mount, also in trains saved before it was moved.
 function placedComponents(components){const moves=db.equipment?.moves||{},result={...components},moved=[];for(const [key,names] of Object.entries(moves)){const to=Object.hasOwn(names,components[key])?names[components[key]]:'';if(to){moved.push([to,components[key]]);result[key]='';}}for(const [to,value] of moved)if(!result[to])result[to]=value;return result;}
+// A train that names no guide equipment fits every guide setup.
 // Only a Bayer pattern or a sensor set in the review is firm enough to rule out a train with a different sensor.
-function compatibleTrain(train,suggestion){const sensor=train.components.sensor||'',own=placedComponents(train.components);return Object.entries(suggestion.components).every(([key,value])=>!value||confirmedName(key,own[key],confirmedName('camera',own.camera||''))===value)&&!(['header','confirmed'].includes(suggestion.sensor_evidence)&&sensor&&sensor!==suggestion.sensor);}
+function compatibleTrain(train,suggestion){const sensor=train.components.sensor||'',own=placedComponents(train.components);return Object.entries(suggestion.components).every(([key,value])=>!value||confirmedName(key,own[key],confirmedName('camera',own.camera||''))===value||(key.startsWith('guide_')&&!own[key]))&&!(['header','confirmed'].includes(suggestion.sensor_evidence)&&sensor&&sensor!==suggestion.sensor);}
 function equipmentExplorer(){
  const equipment=db.equipment||{choices:{},suggestions:[]};
  const unreviewed=[...new Set(equipment.suggestions.flatMap(g=>g.unreviewed||[]))];

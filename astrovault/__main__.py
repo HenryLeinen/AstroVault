@@ -252,6 +252,11 @@ def make_handler(catalog, allowed_hosts=()):
                     if assistant_busy.locked():
                         return self.respond(409,{'error':'Wait until the assistant has answered'})
                     value=assistant.delete(data.get('id'))
+                elif path in {'/api/guide-log-folders','/api/guide-log-folder-remove'}:
+                    with lock:
+                        if state['running']:
+                            return self.respond(409,{'error':'Wait for the current scan before changing guide log folders'})
+                        value=catalog.add_guide_log_folder(data['path']) if path=='/api/guide-log-folders' else catalog.remove_guide_log_folder(data['path'])
                 elif path=='/api/quality-exports': value=catalog.add_quality_export(data['path'])
                 elif path=='/api/target-cover': value=catalog.set_target_cover(data['target'],data.get('frame_id'))
                 elif path=='/api/todos': value=catalog.update_todo(data)

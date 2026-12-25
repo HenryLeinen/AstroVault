@@ -10,6 +10,7 @@ import re
 
 COMPONENTS=['telescope','mount','camera','filter_wheel','guide_scope','guide_camera','focuser','rotator']
 SENSORS=('mono','color')
+GUIDE=('guide_scope','guide_camera')
 # Accessories whose driver name can stand for several units, such as two filter wheels of one brand.
 SPLITTABLE=('filter_wheel','focuser','rotator','guide_scope','guide_camera')
 BAYER_KEYS=('BAYERPAT','BAYER_PATTERN','COLORTYP')
@@ -53,6 +54,9 @@ def components(frame,raw=None):
     result={key:next((str(raw[a]).strip() for a in aliases if isinstance(raw.get(a),(str,int,float)) and str(raw[a]).strip()),'') for key,aliases in ALIASES.items()}
     for key in ('telescope','camera'):
         if frame.get(key):result[key]=str(frame[key]).strip()
+    # The PHD2 guide log fills in what the headers leave open; its profile name stands for the guide scope.
+    for key,column in (('guide_scope','guide_profile'),('guide_camera','guide_camera')):
+        if not result[key] and frame.get(column):result[key]=str(frame[column]).strip()
     return result
 
 def bayer_pattern(frame,raw=None):
@@ -121,6 +125,10 @@ def detected(frames,trains,rules,aliases=None,sensors=None,moves=None,known=None
         g['sensor'],g['sensor_evidence']=(confirmed,'confirmed') if confirmed else ('color','header') if g['bayer'] else ('mono','presumed')
         suggestions.append(g)
     return {'choices':{k:sorted(v) for k,v in choices.items()},'suggestions':sorted(suggestions,key=lambda g:-len(g['frame_ids'])),'aliases':aliases,'moves':corrected,'splits':splits}
+
+def component_conflicts(detected_components,chosen):
+    """Detected components a train contradicts. A train that names no guide equipment fits every guide setup."""
+    return [k for k,v in detected_components.items() if v and chosen.get(k)!=v and (chosen.get(k) or k not in GUIDE)]
 
 def sensor_conflict(suggestion,train_components):
     """Only a Bayer pattern or a sensor confirmed in the review is firm enough to reject a train."""

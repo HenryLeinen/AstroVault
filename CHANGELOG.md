@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Guide scopes from PHD2 guide logs.** Image headers rarely name the guide scope, but PHD2 logs the equipment profile, guide camera and focal length of every guiding session. AstroVault reads these logs, matches them with raw lights by time, and lists the profiles under **Guide scopes** and the cameras under **Guide cameras** in Equipment review. Several profiles can be merged into one guide scope. Profiles that guide through the imaging telescope are recognized as off-axis guiding.
+- Logs inside archive folders are found by a scan. For logs kept elsewhere, add their folder under **Settings → Guiding logs (PHD2)**.
+- Sessions & campaigns shows the guide setup of each session. Optical trains are detected per guide setup; existing default trains carry over, and a train that names no guide equipment fits every guide setup.
+
 ## 0.15.0
 
 - **Equipment review**, a new step before Optical trains. It lists every equipment name reported in the headers with frame counts, nights and header evidence, and suggests duplicates: names identical apart from case, punctuation, an ASCOM prefix or a connection suffix such as `(USB2.0)`, shortened names, and names sharing a model word (for cameras also comparing pixel size, image size and Bayer pattern). Merge names into one device, mark them as different devices, or confirm a name on its own.

@@ -33,7 +33,7 @@ function openContents(scope){
   if(scope.session){
     const s=sessionByRef(scope.session);if(!s)return;const a=s.association;
     title=`${esc(s.target)} · ${esc(s.night)}`;
-    body=`<p class="hint">${esc(s.train)} · ${s.count} raw lights · ${hours(s.exposure)} h acquired${a.stacked_integration_seconds!=null?` · ${AstroContents.duration(a.stacked_integration_seconds)} of it in stacks (${a.stacked_frames} frames)`:''}</p>
+    body=`<p class="hint">${esc(s.train)} · ${s.count} raw lights · ${hours(s.exposure)} h acquired${a.stacked_integration_seconds!=null?` · ${AstroContents.duration(a.stacked_integration_seconds)} of it in stacks (${a.stacked_frames} frames)`:''}${s.guiding?.length?`<br>Guiding: ${esc(s.guiding.join(', '))}`:''}</p>
       <div class="content-badges">${contentBadges(AstroContents.badges(a))}</div>
       ${a.target_candidates&&a.target_candidates.length?`<p class="hint">Coordinate candidates: ${a.target_candidates.map(c=>`${esc(c.target)} (${Number(c.separation).toFixed(2)}°)`).join(', ')}</p>`:''}
       <h3>Open questions</h3>${warningList(a.warnings)}
@@ -49,7 +49,7 @@ function openContents(scope){
     body=`<p class="hint">${c.sessions} sessions · ${hours(c.exposure)} h acquired${a.stacked_integration_seconds!=null?` · ${AstroContents.duration(a.stacked_integration_seconds)} of it in stacks (${a.stacked_frames} frames)`:''}</p>
       <div class="content-badges">${contentBadges(AstroContents.campaignBadges(a))}</div>
       <h3>Open questions</h3>${warningList(a.warnings)}
-      <h3>Sessions</h3>${table(['Night','Optical train','Calibration','Notes',''],members.map(s=>{const l=AstroContents.level(s.association.calibration_status);return tr([esc(s.night),esc(s.train),tag(l.label,l.tone),esc(s.association.warnings.join(' · ')||'—'),`<button data-session-contents="${esc(s.association.ref)}">Contents</button>`]);}))}
+      <h3>Sessions</h3>${table(['Night','Optical train','Calibration','Notes',''],members.map(s=>{const l=AstroContents.level(s.association.calibration_status);return tr([esc(s.night),sessionTrainCell(s),tag(l.label,l.tone),esc(s.association.warnings.join(' · ')||'—'),`<button data-session-contents="${esc(s.association.ref)}">Contents</button>`]);}))}
       <h3>Stacked images</h3>${stackTable(a.stacks)}
       <h3>Processed images</h3>${processedList(a.processed.filter(p=>p.level==='confirmed'),a.processed.filter(p=>p.level!=='confirmed'))}
       <h3>WBPP logs</h3>${logList(a.logs)}`;
@@ -70,6 +70,6 @@ function renderContentsOverview(sessions){
   const destination=$('#session-overview-table');if(!destination)return;
   $('#contents-attention').onchange=e=>{contentsState.attention=e.target.checked;renderContentsOverview(sessions);};
   const rows=sessions.filter(s=>!contentsState.attention||AstroContents.needsAttention(s.association));
-  destination.innerHTML=rows.length?table(['Target / observing night','Optical train','Integration','Contents','Open questions'],rows.map(s=>tr([`<strong>${esc(s.target)}</strong><br><span class="muted">${esc(s.night)}</span>`,esc(s.train),`${hours(s.exposure)} h`,sessionContentsCell(s),esc((s.association?.warnings||[]).join(' · ')||'—')]))):'<p class="hint">No sessions match.</p>';
+  destination.innerHTML=rows.length?table(['Target / observing night','Optical train','Integration','Contents','Open questions'],rows.map(s=>tr([`<strong>${esc(s.target)}</strong><br><span class="muted">${esc(s.night)}</span>`,sessionTrainCell(s),`${hours(s.exposure)} h`,sessionContentsCell(s),esc((s.association?.warnings||[]).join(' · ')||'—')]))):'<p class="hint">No sessions match.</p>';
 }
 function stackDetails(s){return `<h3>Stack contents</h3><p><strong>${AstroContents.duration(s.integration_seconds)}</strong> real integration · ${esc(AstroContents.integrationNote(s))}</p><p class="hint">${esc(s.integration_method)}${s.ncombine?` · NCOMBINE ${s.ncombine}`:''}${s.evidence?' · evidence: '+esc(s.evidence):''}${s.nights.length?' · nights '+esc(s.nights.join(', ')):''}</p>${s.warnings.map(w=>`<p class="hint">${tag('!','amber')} ${esc(w)}</p>`).join('')}${s.logs.map(p=>`<p class="path">▸ ${esc(p)}</p>`).join('')}`;}

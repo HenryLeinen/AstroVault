@@ -19,7 +19,8 @@ import urllib.error
 import urllib.request
 from collections import Counter
 
-from .equipment import ALIASES, BAYER_KEYS, COMPONENTS, SPLITTABLE, bayer_pattern, components, header, placements
+from . import guiding
+from .equipment import ALIASES, BAYER_KEYS, COMPONENTS, GUIDE, SPLITTABLE, bayer_pattern, components, header, placements
 from .software import CAPTURE, NAMES, PROCESSING, SOFTWARE_KINDS, software
 
 REVIEW_KINDS = COMPONENTS + list(SOFTWARE_KINDS)
@@ -99,7 +100,7 @@ def names(frames, moves=None, cameras=None):
         entry = found[kind].get(name)
         if entry is None:
             entry = found[kind][name] = {'name': name, 'frames': 0, 'first': None, 'last': None, 'keys': Counter(), 'sources': set(), 'versions': Counter(),
-                                              'pixel': Counter(), 'size': Counter(), 'bayer': Counter(), 'focal': Counter(), 'aperture': Counter(), 'cameras': Counter()}
+                                              'pixel': Counter(), 'size': Counter(), 'bayer': Counter(), 'focal': Counter(), 'aperture': Counter(), 'cameras': Counter(), 'oag': Counter()}
         entry['frames'] += 1
         entry['sources'].add(source)
         entry['keys'][key] += 1
@@ -126,7 +127,7 @@ def names(frames, moves=None, cameras=None):
         bayer = bayer_pattern(frame, raw)
         binning = _number(frame.get('binx')) or 1
         for (kind, name), source in own.items():
-            key = next((a for a in ALIASES[source] if raw.get(a) not in (None, '')), 'normalized ' + source)
+            key = next((a for a in ALIASES[source] if raw.get(a) not in (None, '')), guiding.KEY if source in GUIDE else 'normalized ' + source)
             entry = seen(kind, name, source, key, frame)
             if kind in SPLITTABLE:
                 entry['cameras'][camera] += 1
@@ -138,6 +139,11 @@ def names(frames, moves=None, cameras=None):
                 if width and height and binning == 1:
                     entry['size'][f'{int(width)}×{int(height)}'] += 1
                 entry['bayer'][bayer or 'none'] += 1
+            elif kind == 'guide_scope' and key == guiding.KEY:
+                focal = _number(frame.get('guide_focal'))
+                entry['oag'][guiding.off_axis(name, focal, _number(raw.get('FOCALLEN')))] += 1
+                if focal:
+                    entry['focal'][_round(focal, 0)] += 1
             elif kind == 'telescope':
                 focal, aperture = _number(raw.get('FOCALLEN')), _number(raw.get('APTDIA') or raw.get('APERTURE'))
                 if focal:
@@ -145,6 +151,28 @@ def names(frames, moves=None, cameras=None):
                 if aperture:
                     entry['aperture'][_round(aperture, 0)] += 1
     return found
+
+
+def _off_axis(entry):
+    """True for an off-axis guider, False for a guide scope, None when no guide log tells."""
+    return _mode(entry['oag'])[0]
+
+
+def _guide_pair(a, b, match):
+    """PHD2 profile names carry the guide camera or the imaging telescope, so the way of guiding decides instead."""
+    ways = _off_axis(a), _off_axis(b)
+    if None in ways:
+        return match
+    if ways[0] != ways[1]:
+        return None
+    focal = _mode(a['focal'])[0], _mode(b['focal'])[0]
+    same = all(focal) and abs(focal[0] - focal[1]) <= guiding.TOLERANCE * max(focal)
+    if ways[0]:
+        return {'strength': 'likely' if same else 'possible', 'reasons': ['Both guide through the imaging telescope (off-axis guider)']
+                + ([] if same else ['They were used on telescopes with different focal lengths'])}
+    if same:
+        return {'strength': 'likely', 'reasons': [f'PHD2 used the same focal length for both ({focal[0]} mm)']}
+    return None if all(focal) else match
 
 
 def header_specs(entries):
@@ -171,7 +199,11 @@ def header_specs(entries):
         # A Bayer pattern proves a color sensor; its absence only suggests mono.
         specs['sensor'] = {'value': 'color' if color else 'mono', 'source': 'header', 'agree': color or frames, 'frames': frames,
                            'presumed': not color}
-    put('focal_length_mm', total['focal'])
+    # An off-axis guider has no focal length of its own; that of a guide scope is the one entered in PHD2.
+    if not any(_off_axis(entry) for entry in entries):
+        put('focal_length_mm', total['focal'])
+        if any(entry['oag'] for entry in entries) and 'focal_length_mm' in specs:
+            specs['focal_length_mm']['source'] = 'log'
     put('aperture_mm', total['aperture'])
     versions = {v for entry in entries for v in entry['versions']}
     if versions:
@@ -249,6 +281,8 @@ def suggestions(found, aliases, distinct, splits=None):
                 if (kind, *sorted((a['name'], b['name']))) in distinct:
                     continue
                 match = _pair(kind, a, b)
+                if kind == 'guide_scope':
+                    match = _guide_pair(a, b, match)
                 if match:
                     pairs.append((a['name'], b['name'], match))
         parent = {}
@@ -270,7 +304,8 @@ def suggestions(found, aliases, distinct, splits=None):
             members = sorted(group['names'], key=lambda n: (-found[kind][n]['frames'], n))
             strength = min((p['strength'] for p in group['pairs']), key=order.get)
             result.append({'kind': kind, 'names': members, 'pairs': group['pairs'], 'strength': strength,
-                           'items': sorted({mapped[n] for n in members if n in mapped})})
+                           'items': sorted({mapped[n] for n in members if n in mapped}),
+                           'label': guiding.OAG_NAME if kind == 'guide_scope' and all(_off_axis(found[kind][n]) for n in members) else None})
     return sorted(result, key=lambda g: (REVIEW_KINDS.index(g['kind']), order[g['strength']]))
 
 
@@ -299,6 +334,7 @@ def review(frames, items, aliases, distinct, moves=None, splits=None):
             reported.append({'kind': kind, 'name': entry['name'], 'frames': entry['frames'], 'first': entry['first'], 'last': entry['last'],
                              'keys': dict(entry['keys']), 'sources': sorted(entry['sources']), 'evidence': _evidence(entry) if kind == 'camera' else
                              {'focal': _mode(entry['focal'])[0], 'aperture': _mode(entry['aperture'])[0]} if kind == 'telescope' else
+                             {'focal': _mode(entry['focal'])[0], 'oag': _off_axis(entry)} if kind == 'guide_scope' else
                              {'versions': sorted(entry['versions'], key=_version_key)} if kind in SOFTWARE_KINDS else {},
                              'item_id': item_id, 'cameras': used, 'split': bool(rules),
                              'reviewed': all(c['item_id'] is not None for c in used) if rules and item_id is None else item_id is not None})
