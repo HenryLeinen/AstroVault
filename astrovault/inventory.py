@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 from collections import Counter
 
-from .equipment import ALIASES, BAYER_KEYS, COMPONENTS, bayer_pattern, components, header, placements
+from .equipment import ALIASES, BAYER_KEYS, COMPONENTS, SPLITTABLE, bayer_pattern, components, header, placements
 from .software import CAPTURE, NAMES, PROCESSING, SOFTWARE_KINDS, software
 
 REVIEW_KINDS = COMPONENTS + list(SOFTWARE_KINDS)
@@ -88,16 +88,18 @@ def _version_key(version):
     return [int(n) for n in re.findall(r'\d+', version)]
 
 
-def names(frames, moves=None):
-    """Every reported name per category, with frame counts and the header evidence behind it."""
-    moves = moves or {}
+def names(frames, moves=None, cameras=None):
+    """Every reported name per category, with frame counts and the header evidence behind it.
+
+    cameras: {reported camera name: confirmed name}, used to count which cameras each accessory was used with."""
+    moves, cameras = moves or {}, cameras or {}
     found = {kind: {} for kind in REVIEW_KINDS}
 
     def seen(kind, name, source, key, frame):
         entry = found[kind].get(name)
         if entry is None:
             entry = found[kind][name] = {'name': name, 'frames': 0, 'first': None, 'last': None, 'keys': Counter(), 'sources': set(), 'versions': Counter(),
-                                              'pixel': Counter(), 'size': Counter(), 'bayer': Counter(), 'focal': Counter(), 'aperture': Counter()}
+                                              'pixel': Counter(), 'size': Counter(), 'bayer': Counter(), 'focal': Counter(), 'aperture': Counter(), 'cameras': Counter()}
         entry['frames'] += 1
         entry['sources'].add(source)
         entry['keys'][key] += 1
@@ -119,11 +121,15 @@ def names(frames, moves=None):
             own.setdefault((kind, name), source)
         if not own:
             continue
+        camera = next((name for kind, name in own if kind == 'camera'), '')
+        camera = cameras.get(camera, camera)
         bayer = bayer_pattern(frame, raw)
         binning = _number(frame.get('binx')) or 1
         for (kind, name), source in own.items():
             key = next((a for a in ALIASES[source] if raw.get(a) not in (None, '')), 'normalized ' + source)
             entry = seen(kind, name, source, key, frame)
+            if kind in SPLITTABLE:
+                entry['cameras'][camera] += 1
             if kind == 'camera':
                 pixel = _number(raw.get('XPIXSZ'))
                 if pixel:
@@ -173,6 +179,21 @@ def header_specs(entries):
     return specs
 
 
+def sensor_sizes(found, cameras):
+    """{confirmed camera name: (width, height) in mm}, from the most common pixel size and image size."""
+    total = {}
+    for entry in found['camera'].values():
+        pixel, size = total.setdefault(cameras.get(entry['name'], entry['name']), (Counter(), Counter()))
+        pixel.update(entry['pixel'])
+        size.update(entry['size'])
+    result = {}
+    for camera, (pixels, sizes) in total.items():
+        pixel, size = _mode(pixels)[0], _mode(sizes)[0]
+        if pixel and size:
+            result[camera] = tuple(round(int(n) * pixel / 1000, 1) for n in size.split('×'))
+    return result
+
+
 def _evidence(entry):
     pixel, size, bayer = _mode(entry['pixel'])[0], _mode(entry['size'])[0], _mode(entry['bayer'])[0]
     return {'pixel': pixel, 'size': size, 'bayer': bayer}
@@ -211,13 +232,14 @@ def _pair(kind, a, b):
     return {'strength': strength, 'reasons': reasons}
 
 
-def suggestions(found, aliases, distinct):
+def suggestions(found, aliases, distinct, splits=None):
     """Groups of reported names that may be one device. Names already confirmed as one item, and pairs the
     user marked as different, are not suggested again."""
     order = {'strong': 0, 'likely': 1, 'possible': 2}
     result = []
     for kind in REVIEW_KINDS:
-        entries = sorted(found.get(kind, {}).values(), key=lambda e: -e['frames'])
+        shared = (splits or {}).get(kind, {})
+        entries = sorted((e for e in found.get(kind, {}).values() if e['name'] not in shared), key=lambda e: -e['frames'])
         mapped = aliases.get(kind, {})
         pairs = []
         for i, a in enumerate(entries):
@@ -252,38 +274,49 @@ def suggestions(found, aliases, distinct):
     return sorted(result, key=lambda g: (REVIEW_KINDS.index(g['kind']), order[g['strength']]))
 
 
-def review(frames, items, aliases, distinct, moves=None):
+def review(frames, items, aliases, distinct, moves=None, splits=None):
     """The equipment review: every reported name, the confirmed items and suggested duplicates.
 
     items: {id: {'id','kind','name','specs'}}; aliases: {kind: {raw name: item id}}; distinct: {(kind, a, b)};
-    moves: {(category as reported, name): category}.
+    moves: {(category as reported, name): category}; splits: {kind: {raw name: {confirmed camera name: item id}}}.
     """
-    found = names(frames, moves)
-    by_item = {}
+    splits = splits or {}
+    cameras = {raw: items[i]['name'] for raw, i in aliases.get('camera', {}).items()}
+    found = names(frames, moves, cameras)
+    sizes = sensor_sizes(found, cameras)
+    by_item, shared = {}, {}
     reported = []
     for kind in REVIEW_KINDS:
         for entry in sorted(found[kind].values(), key=lambda e: -e['frames']):
             item_id = aliases.get(kind, {}).get(entry['name'])
             if item_id is not None:
                 by_item.setdefault(item_id, []).append(entry)
+            rules = splits.get(kind, {}).get(entry['name'], {})
+            used = [{'name': c, 'frames': n, 'size': sizes.get(c), 'item_id': rules.get(c)} for c, n in entry['cameras'].most_common()]
+            for camera in used:
+                if camera['item_id'] is not None:
+                    shared.setdefault(camera['item_id'], []).append({'name': entry['name'], 'camera': camera['name'], 'frames': camera['frames']})
             reported.append({'kind': kind, 'name': entry['name'], 'frames': entry['frames'], 'first': entry['first'], 'last': entry['last'],
                              'keys': dict(entry['keys']), 'sources': sorted(entry['sources']), 'evidence': _evidence(entry) if kind == 'camera' else
                              {'focal': _mode(entry['focal'])[0], 'aperture': _mode(entry['aperture'])[0]} if kind == 'telescope' else
                              {'versions': sorted(entry['versions'], key=_version_key)} if kind in SOFTWARE_KINDS else {},
-                             'item_id': item_id})
+                             'item_id': item_id, 'cameras': used, 'split': bool(rules),
+                             'reviewed': all(c['item_id'] is not None for c in used) if rules and item_id is None else item_id is not None})
     confirmed = []
     for item in items.values():
         entries = by_item.get(item['id'], [])
         names_ = [n for n, i in aliases.get(item['kind'], {}).items() if i == item['id']]
         confirmed.append(item | {'aliases': [{'name': n, 'frames': found[item['kind']].get(n, {}).get('frames', 0)} for n in
                                              sorted(names_, key=lambda n: -found[item['kind']].get(n, {}).get('frames', 0))],
-                                 'frames': sum(e['frames'] for e in entries), 'specs': effective_specs(item, header_specs(entries)),
+                                 'frames': sum(e['frames'] for e in entries) + sum(s['frames'] for s in shared.get(item['id'], [])),
+                                 'shared': shared.get(item['id'], []), 'specs': effective_specs(item, header_specs(entries)),
                                  'stored_specs': item.get('specs') or {}})
     confirmed.sort(key=lambda i: (REVIEW_KINDS.index(i['kind']) if i['kind'] in REVIEW_KINDS else 99, -i['frames'], i['name']))
-    unreviewed = [r for r in reported if r['item_id'] is None]
+    unreviewed = [r for r in reported if not r['reviewed']]
     return {'kinds': [{'kind': k, 'label': KIND_LABELS[k], 'known': NAMES.get(k, []),
+                       'splittable': k in SPLITTABLE,
                        'move_to': [m for m in REVIEW_KINDS if m != k and (m in SOFTWARE_KINDS) == (k in SOFTWARE_KINDS)]} for k in REVIEW_KINDS], 'fields': {k: [list(f) for f in v] for k, v in SPEC_FIELDS.items()},
-            'reported': reported, 'items': confirmed, 'suggestions': suggestions(found, aliases, distinct),
+            'reported': reported, 'items': confirmed, 'suggestions': suggestions(found, aliases, distinct, splits),
             'summary': {'names': len(reported), 'confirmed': len(reported) - len(unreviewed), 'unreviewed': len(unreviewed), 'items': len(confirmed)}}
 
 

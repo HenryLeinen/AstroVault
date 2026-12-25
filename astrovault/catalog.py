@@ -74,6 +74,8 @@ class Catalog:
             c.execute('CREATE TABLE IF NOT EXISTS equipment_moves(source TEXT NOT NULL, raw TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(source,raw))')
             if 'manual' not in {r[1] for r in c.execute('PRAGMA table_info(equipment_items)')}:
                 c.execute('ALTER TABLE equipment_items ADD COLUMN manual INTEGER NOT NULL DEFAULT 0')
+            # One reported name shared by several devices: the camera used with it tells which one it was.
+            c.execute('CREATE TABLE IF NOT EXISTS equipment_splits(kind TEXT NOT NULL, raw TEXT NOT NULL, camera TEXT NOT NULL, item_id INTEGER NOT NULL REFERENCES equipment_items(id) ON DELETE CASCADE, PRIMARY KEY(kind,raw,camera))')
             # Images cataloged before their software tags were read: the next scan reads them again, other files stay unchanged.
             if c.execute("INSERT OR IGNORE INTO catalog_meta VALUES('image_software','1')").rowcount:
                 c.execute('UPDATE frames SET mtime=-1 WHERE present=1 AND ('+' OR '.join('lower(path) LIKE ?' for _ in RASTER)+')',['%'+s for s in sorted(RASTER)])
@@ -109,11 +111,14 @@ class Catalog:
         moves={(r['source'],r['raw']):r['kind'] for r in c.execute('SELECT source,raw,kind FROM equipment_moves')}
         # A name confirmed as an optical tube, or given to one, is not taken for a mount.
         for name in [*aliases.get('telescope',{}),*(i['name'] for i in items.values() if i['kind']=='telescope')]:moves.setdefault(('telescope',name),'telescope')
-        return items,aliases,distinct,moves
+        # Rules store reported camera names, so they survive renaming and merging of cameras.
+        splits={};cameras={raw:items[i]['name'] for raw,i in aliases.get('camera',{}).items()}
+        for r in c.execute('SELECT kind,raw,camera,item_id FROM equipment_splits ORDER BY rowid'):splits.setdefault(r['kind'],{}).setdefault(r['raw'],{})[cameras.get(r['camera'],r['camera'])]=r['item_id']
+        return items,aliases,distinct,moves,splits
     def equipment_aliases(self):
         """For optical-train detection: {kind: {reported name: confirmed name}}, {confirmed camera name: sensor},
-        {(reported as, name): category} and {kind: [confirmed names]}."""
-        with self.connect() as c:items,aliases,_,moves=self._equipment_state(c)
+        {(reported as, name): category}, {kind: [confirmed names]} and {kind: {reported name: {camera: confirmed name}}}."""
+        with self.connect() as c:items,aliases,_,moves,splits=self._equipment_state(c)
         names={kind:{raw:items[i]['name'] for raw,i in mapping.items()} for kind,mapping in aliases.items()}
         sensors={};known={}
         for item in items.values():
@@ -121,22 +126,23 @@ class Catalog:
             sensor=item['specs'].get('sensor') or {}
             if item['kind']=='camera' and (sensor.get('source')=='manual' or sensor.get('verified')) and sensor.get('value') in SENSORS:
                 sensors[item['name']]=sensor['value']
-        return names,sensors,moves,known
+        shared={kind:{raw:{camera:items[i]['name'] for camera,i in rules.items()} for raw,rules in raws.items()} for kind,raws in splits.items()}
+        return names,sensors,moves,known,shared
     def equipment_review(self):
         from .inventory import review
         version=self.version()
         cached=getattr(self,'_review_cache',None)
         if cached and cached[0]==version:return cached[1]
-        with self.connect() as c:items,aliases,distinct,moves=self._equipment_state(c)
-        value=review(self.frames(),items,aliases,distinct,moves)
+        with self.connect() as c:items,aliases,distinct,moves,splits=self._equipment_state(c)
+        value=review(self.frames(),items,aliases,distinct,moves,splits)
         self._review_cache=(version,value)
         return value
     def _configurations(self):
         """Raw-light configurations under the current review: ({unassigned frame id: signature}, {signature: signatures of its reported names})."""
-        aliases,_,moves,_=self.equipment_aliases();keys={};variants={}
+        aliases,_,moves,_,splits=self.equipment_aliases();keys={};variants={}
         for f in self.frames():
             if not f['present'] or f['scan_error'] or f['kind']!='LIGHT' or f['stage']!='RAW':continue
-            reported=components(f);key=signature(f,canonical(placed(reported,moves),aliases))
+            reported=components(f);key=signature(f,canonical(placed(reported,moves),aliases,splits))
             variants.setdefault(key,set()).add(signature(f,reported))
             if f['train_id'] is None:keys[f['id']]=key
         return keys,variants
@@ -144,7 +150,7 @@ class Catalog:
     def review_equipment(self,data):
         """Apply one review action. Merging, moving or renaming devices changes how configurations are identified, so
         default trains are carried over to the configurations that replace the old ones."""
-        rules=self._default_rules() if data.get('action') in ('confirm','unconfirm','rename','merge','move','delete') else {}
+        rules=self._default_rules() if data.get('action') in ('confirm','unconfirm','rename','merge','move','delete','split','unsplit') else {}
         before={raw:train for key,variants in self._configurations()[1].items() for train in [default_for(rules,key,variants)] if train is not None for raw in variants} if rules else {}
         result=self._review_equipment(data)
         if before:
@@ -156,13 +162,14 @@ class Catalog:
         return result
     def _review_equipment(self,data):
         """Confirm reported names as one item, separate them, undo a confirmation, add an item, merge or move items,
-        rename an item or edit its specifications."""
+        split a name shared by several devices, rename an item or edit its specifications."""
         from .inventory import REVIEW_KINDS,SPEC_FIELDS,SENSOR_VALUES
+        from .equipment import SPLITTABLE
         from .software import SOFTWARE_KINDS
         action=data.get('action')
-        reported={(r['kind'],r['name']):r['sources'] for r in self.equipment_review()['reported']} if action in ('move','add') else {}
+        reported={(r['kind'],r['name']):r['sources'] for r in self.equipment_review()['reported']} if action in ('move','add','unsplit') else {}
         with self.connect() as c:
-            by_name=action in ('confirm','separate','unconfirm') or action=='move' and data.get('item_id') is None
+            by_name=action in ('confirm','separate','unconfirm','split','unsplit') or action=='move' and data.get('item_id') is None
             if by_name or action=='add':
                 kind=data.get('kind')
                 if kind not in REVIEW_KINDS:raise ValueError('Unknown equipment type')
@@ -172,6 +179,8 @@ class Catalog:
             if by_name:
                 names=[str(n) for n in data.get('names') or ([data['name']] if action=='unconfirm' and data.get('name') else [])]
                 if not names or len(names)>100 or any(not n.strip() for n in names):raise ValueError('Choose at least one reported name')
+                if action in ('confirm','move') and any(c.execute('SELECT 1 FROM equipment_splits WHERE kind=? AND raw=?',(kind,n)).fetchone() for n in names):
+                    raise ValueError('This name is split by camera. Undo the split first.')
             if action=='confirm':
                 label=str(data.get('label') or names[0]).strip()
                 if not label or len(label)>200:raise ValueError('Give the equipment a name (up to 200 characters)')
@@ -194,6 +203,32 @@ class Catalog:
                 self._move_names(c,kind,names,to,reported)
                 c.executemany('DELETE FROM equipment_aliases WHERE kind=? AND raw=?',[(kind,n) for n in names])
                 result={'moved':len(names)}
+            elif action=='split':
+                if kind not in SPLITTABLE:raise ValueError('This category cannot be split by camera')
+                devices=data.get('devices')
+                if not isinstance(devices,dict) or len(devices)>200:raise ValueError('Choose a device for each camera')
+                devices={str(camera):str(label or '').strip() for camera,label in devices.items()}
+                if not any(devices.values()):raise ValueError('Choose a device for at least one camera')
+                if any(len(label)>200 for label in devices.values()):raise ValueError('Give the equipment a name (up to 200 characters)')
+                raws={}
+                for r in c.execute("SELECT a.raw,i.name FROM equipment_aliases a JOIN equipment_items i ON i.id=a.item_id WHERE a.kind='camera'"):raws.setdefault(r['name'],[]).append(r['raw'])
+                # A train saved with the name of the device that is now split follows the camera as well.
+                former={r['name'] for n in names for r in c.execute('SELECT i.name FROM equipment_aliases a JOIN equipment_items i ON i.id=a.item_id WHERE a.kind=? AND a.raw=?',(kind,n))}-set(devices.values())
+                names=sorted({*names,*former})
+                c.executemany('DELETE FROM equipment_splits WHERE kind=? AND raw=?',[(kind,n) for n in names])
+                items={}
+                for label in sorted(set(devices.values())-{''}):
+                    row=c.execute('SELECT id FROM equipment_items WHERE kind=? AND name=?',(kind,label)).fetchone()
+                    items[label]=row['id'] if row else c.execute('INSERT INTO equipment_items(kind,name) VALUES(?,?)',(kind,label)).lastrowid
+                c.executemany('INSERT OR REPLACE INTO equipment_splits VALUES(?,?,?,?)',[(kind,n,raw,items[label]) for n in names for camera,label in devices.items() if label for raw in raws.get(camera,[camera])])
+                c.executemany('DELETE FROM equipment_aliases WHERE kind=? AND raw=?',[(kind,n) for n in names])
+                result={'devices':sorted(items)}
+            elif action=='unsplit':
+                # Former device names were split along with the reported ones; they go with them.
+                items={r['item_id'] for n in names for r in c.execute('SELECT item_id FROM equipment_splits WHERE kind=? AND raw=?',(kind,n))}
+                names+=sorted({r['raw'] for i in items for r in c.execute('SELECT raw FROM equipment_splits WHERE kind=? AND item_id=?',(kind,i)) if (kind,r['raw']) not in reported and r['raw'] not in names})
+                c.executemany('DELETE FROM equipment_splits WHERE kind=? AND raw=?',[(kind,n) for n in names])
+                result={'unsplit':len(names)}
             elif action=='separate':
                 if len(names)<2:raise ValueError('Choose at least two names that are different devices')
                 c.executemany('INSERT OR IGNORE INTO equipment_distinct VALUES(?,?,?)',[(kind,a,b) for a in names for b in names if a<b])
@@ -223,7 +258,7 @@ class Catalog:
                     merged=json.loads(target['specs'] or '{}')
                     for field,value in specs.items():
                         if rank(value)>rank(merged.get(field)):merged[field]=value
-                    c.execute('UPDATE equipment_aliases SET item_id=? WHERE item_id=?',(into,item_id))
+                    for table in ('equipment_aliases','equipment_splits'):c.execute(f'UPDATE {table} SET item_id=? WHERE item_id=?',(into,item_id))
                     # Optical trains saved with the old device name keep matching.
                     c.execute('INSERT OR IGNORE INTO equipment_aliases VALUES(?,?,?)',(row['kind'],row['name'],into))
                     names=[r['raw'] for r in c.execute('SELECT raw FROM equipment_aliases WHERE item_id=?',(into,))]
@@ -233,6 +268,7 @@ class Catalog:
                     item_id=into
                 elif action=='move':
                     self._check_move(row['kind'],to,SOFTWARE_KINDS)
+                    if c.execute('SELECT 1 FROM equipment_splits WHERE item_id=?',(item_id,)).fetchone():raise ValueError('This device comes from a name split by camera. Undo the split first.')
                     if c.execute('SELECT id FROM equipment_items WHERE kind=? AND name=?',(to,row['name'])).fetchone():
                         raise ValueError('That category already has a device with this name. Rename one of them first, then merge them there.')
                     names=[r['raw'] for r in c.execute('SELECT raw FROM equipment_aliases WHERE item_id=?',(item_id,))]
@@ -241,7 +277,8 @@ class Catalog:
                     c.execute('DELETE FROM equipment_aliases WHERE item_id=? AND kind!=?',(item_id,to))
                     c.execute('UPDATE equipment_items SET kind=?,specs=? WHERE id=?',(to,json.dumps({f:v for f,v in specs.items() if f in dict(SPEC_FIELDS[to])}),item_id))
                 elif action=='delete':
-                    c.execute('DELETE FROM equipment_aliases WHERE item_id=?',(item_id,));c.execute('DELETE FROM equipment_items WHERE id=?',(item_id,))
+                    for table in ('equipment_aliases','equipment_splits'):c.execute(f'DELETE FROM {table} WHERE item_id=?',(item_id,))
+                    c.execute('DELETE FROM equipment_items WHERE id=?',(item_id,))
                 else:
                     changes=data.get('specs') if action=='specs' else {f:None for f in data.get('fields') or []}
                     if not isinstance(changes,dict):raise ValueError('Specifications must be an object')
@@ -259,7 +296,7 @@ class Catalog:
                 result={'item_id':item_id}
             else:raise ValueError('Unknown equipment review action')
             # Items whose names were all moved elsewhere or unconfirmed go away unless they hold entered specifications.
-            c.execute("DELETE FROM equipment_items WHERE id NOT IN (SELECT item_id FROM equipment_aliases) AND specs='{}' AND manual=0")
+            c.execute("DELETE FROM equipment_items WHERE id NOT IN (SELECT item_id FROM equipment_aliases UNION SELECT item_id FROM equipment_splits) AND specs='{}' AND manual=0")
         return result
     @staticmethod
     def _check_move(kind,to,software):
@@ -274,7 +311,7 @@ class Catalog:
         from .inventory import research,header_specs,names
         if type(item_id) is not int:raise ValueError('Choose an equipment item')
         with self.connect() as c:
-            items,aliases,_,moves=self._equipment_state(c)
+            items,aliases,_,moves,_=self._equipment_state(c)
         item=items.get(item_id)
         if item is None:raise ValueError('Unknown equipment item')
         reported=[n for n,i in aliases.get(item['kind'],{}).items() if i==item_id]
@@ -642,7 +679,7 @@ class Catalog:
             if type(train_id) is not int:raise ValueError('Choose an optical train')
             train=c.execute('SELECT components FROM trains WHERE id=?',(train_id,)).fetchone()
             if train is None:raise ValueError('Unknown optical train')
-            chosen=json.loads(train['components']);aliases,_,moves,_=self.equipment_aliases();chosen=canonical(placed({k:v for k,v in chosen.items() if k!='sensor'},moves),aliases)|{'sensor':chosen.get('sensor','')}
+            chosen=json.loads(train['components']);aliases,_,moves,_,splits=self.equipment_aliases();chosen=canonical(placed({k:v for k,v in chosen.items() if k!='sensor'},moves),aliases,splits)|{'sensor':chosen.get('sensor','')}
             conflicts=[k for k,v in suggestion['components'].items() if v and chosen.get(k)!=v]+(['sensor'] if sensor_conflict(suggestion,chosen) else [])
             if conflicts:raise ValueError('Optical train conflicts with detected '+', '.join(conflicts))
             c.execute('INSERT INTO train_defaults VALUES(?,?) ON CONFLICT(signature) DO UPDATE SET train_id=excluded.train_id',(key,train_id))

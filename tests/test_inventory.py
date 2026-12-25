@@ -291,6 +291,54 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual((result['indexed'], result['unchanged']), (5, 1))
         self.assertEqual(Catalog(self.cat.db).scan()['indexed'], 0)
 
+    def test_split_shared_name_by_camera(self):
+        dotted, spaced = 'ASCOM.ToupTek.FilterWheel', 'ASCOM ToupTek FilterWheel'
+        self.image('a.fits', INSTRUME='ATR585M', XPIXSZ=2.9, FWHEEL=dotted)
+        self.image('b.fits', INSTRUME='ATR2600M', XPIXSZ=3.76, FWHEEL=dotted)
+        self.image('c.fits', INSTRUME='ATR2600M(USB2.0)', XPIXSZ=3.76, FWHEEL=spaced)
+        self.cat.scan()
+        self.cat.review_equipment({'action': 'confirm', 'kind': 'camera', 'names': ['ATR2600M', 'ATR2600M(USB2.0)'], 'label': 'Big'})
+        wheel = next(r for r in self.cat.equipment_review()['reported'] if r['name'] == dotted)
+        self.assertEqual({c['name'] for c in wheel['cameras']}, {'ATR585M', 'Big'})
+        # A default train saved before the split must survive it.
+        group = next(g for g in self.cat.equipment()['suggestions'] if g['components']['camera'] == 'ATR585M')
+        train = self.cat.add_train({'name': 'Small', **group['components']})
+        self.cat.set_train_default({'signature': group['signature'], 'train_id': train})
+        for bad in ({'kind': 'telescope', 'devices': {'Big': 'x'}}, {'devices': {}}, {'devices': {'Big': ' '}}, {'devices': None}):
+            with self.assertRaises(ValueError):
+                self.cat.review_equipment({'action': 'split', 'kind': 'filter_wheel', 'names': [dotted]} | bad)
+        self.cat.review_equipment({'action': 'split', 'kind': 'filter_wheel', 'names': [dotted, spaced], 'devices': {'ATR585M': 'Small wheel', 'Big': 'Medium wheel'}})
+        groups = {g['components']['camera']: g for g in self.cat.equipment()['suggestions']}
+        self.assertEqual({c: g['components']['filter_wheel'] for c, g in groups.items()}, {'ATR585M': 'Small wheel', 'Big': 'Medium wheel'})
+        self.assertFalse(any(u.startswith('filter_wheel') for g in groups.values() for u in g['unreviewed']))
+        self.assertEqual(groups['ATR585M']['default_train_id'], train)
+        self.cat.set_train_default({'signature': groups['ATR585M']['signature'], 'train_id': train})
+        with self.assertRaisesRegex(ValueError, 'filter_wheel'):
+            wrong = self.cat.add_train({'name': 'Wrong', 'telescope': 'Newton', 'camera': 'ATR585M', 'filter_wheel': 'Medium wheel'})
+            self.cat.set_train_default({'signature': groups['ATR585M']['signature'], 'train_id': wrong})
+        self.assertEqual((self.item('Small wheel')['frames'], self.item('Medium wheel')['frames']), (1, 2))
+        self.assertFalse(any(g['kind'] == 'filter_wheel' for g in self.cat.equipment_review()['suggestions']))
+        with self.assertRaisesRegex(ValueError, 'Undo the split'):
+            self.cat.review_equipment({'action': 'confirm', 'kind': 'filter_wheel', 'names': [dotted]})
+        # Renaming the camera keeps the rule; a camera without a rule is asked about.
+        self.cat.review_equipment({'action': 'rename', 'item_id': self.item('Big')['id'], 'label': 'Bigger'})
+        self.assertEqual(self.item('Medium wheel')['frames'], 2)
+        self.image('d.fits', INSTRUME='New camera', FWHEEL=dotted)
+        self.cat.scan()
+        wheel = {r['name']: r['reviewed'] for r in self.cat.equipment_review()['reported'] if r['kind'] == 'filter_wheel'}
+        self.assertEqual(wheel, {dotted: False, spaced: True})
+        # Merging the two devices keeps their frames; undoing the split removes the devices it created.
+        self.cat.review_equipment({'action': 'merge', 'item_id': self.item('Small wheel')['id'], 'into': self.item('Medium wheel')['id']})
+        self.assertEqual(self.item('Medium wheel')['frames'], 3)
+        self.cat.review_equipment({'action': 'unsplit', 'kind': 'filter_wheel', 'names': [dotted, spaced]})
+        self.assertFalse(any(r['reviewed'] for r in self.cat.equipment_review()['reported'] if r['kind'] == 'filter_wheel'))
+        # A device confirmed first can be split too; undoing that leaves nothing behind.
+        self.cat.review_equipment({'action': 'delete', 'item_id': self.item('Medium wheel')['id']}) if any(i['name'] == 'Medium wheel' for i in self.cat.equipment_review()['items']) else None
+        self.cat.review_equipment({'action': 'confirm', 'kind': 'filter_wheel', 'names': [dotted, spaced], 'label': 'One wheel'})
+        self.cat.review_equipment({'action': 'split', 'kind': 'filter_wheel', 'names': [dotted, spaced], 'devices': {'ATR585M': 'S', 'Bigger': 'M'}})
+        self.cat.review_equipment({'action': 'unsplit', 'kind': 'filter_wheel', 'names': [dotted, spaced]})
+        self.assertFalse([i['name'] for i in self.cat.equipment_review()['items'] if i['kind'] == 'filter_wheel'])
+
     def test_http_review_routes(self):
         import threading
         from http.client import HTTPConnection

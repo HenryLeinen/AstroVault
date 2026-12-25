@@ -10,6 +10,8 @@ import re
 
 COMPONENTS=['telescope','mount','camera','filter_wheel','guide_scope','guide_camera','focuser','rotator']
 SENSORS=('mono','color')
+# Accessories whose driver name can stand for several units, such as two filter wheels of one brand.
+SPLITTABLE=('filter_wheel','focuser','rotator','guide_scope','guide_camera')
 BAYER_KEYS=('BAYERPAT','BAYER_PATTERN','COLORTYP')
 ALIASES={
  'telescope':['TELESCOP','TELESCOPE','OPTICALTUBE'], 'camera':['INSTRUME','CAMERA','CAMERANAME'],
@@ -59,9 +61,17 @@ def bayer_pattern(frame,raw=None):
     value=next((str(raw[k]).strip() for k in BAYER_KEYS if isinstance(raw.get(k),str) and str(raw[k]).strip()),'')
     return '' if value.upper() in {'MONO','NONE','BW'} else value
 
-def canonical(values,aliases):
-    """Replace reported names with the confirmed equipment name from the equipment review."""
-    return {k:(aliases.get(k,{}).get(v,v) if v else v) for k,v in values.items()} if aliases else values
+def canonical(values,aliases,splits=None):
+    """Replace reported names with the confirmed equipment name from the equipment review.
+
+    splits: {kind: {reported name: {confirmed camera name: confirmed name}}} for names that several devices share."""
+    if not aliases and not splits:return values
+    result={k:(aliases.get(k,{}).get(v,v) if v else v) for k,v in values.items()}
+    camera=result.get('camera') or ''
+    for kind,names in (splits or {}).items():
+        device=names.get(values.get(kind),{}).get(camera)
+        if device:result[kind]=device
+    return result
 
 # The signature deliberately leaves out filter and sensor, so saved defaults keep matching.
 # Unreviewed names map to themselves, so signatures only change for names merged in the review.
@@ -75,21 +85,22 @@ def default_for(rules,key,raw_keys):
     found={rules[k] for k in raw_keys if k in rules}
     return found.pop() if len(found)==1 else None
 
-def detected(frames,trains,rules,aliases=None,sensors=None,moves=None,known=None):
+def detected(frames,trains,rules,aliases=None,sensors=None,moves=None,known=None,splits=None):
     """aliases: {kind: {reported name: confirmed name}}; sensors: {confirmed camera name: 'mono'|'color'} set in the review;
-    moves: {(reported as, name): category}; known: {kind: [confirmed names]}, offered even when no header reports them."""
-    aliases=aliases or {};sensors=sensors or {};moves=moves or {}
+    moves: {(reported as, name): category}; known: {kind: [confirmed names]}, offered even when no header reports them;
+    splits: see canonical()."""
+    aliases=aliases or {};sensors=sensors or {};moves=moves or {};splits=splits or {}
     choices={k:set((known or {}).get(k,())) for k in COMPONENTS};groups={};corrected={}
     for frame in frames:
         if not frame['present'] or frame['scan_error']:continue
-        reported=components(frame);own=placed(reported,moves);values=canonical(own,aliases)
+        reported=components(frame);own=placed(reported,moves);values=canonical(own,aliases,splits)
         for k,v in values.items():
             if v:choices[k].add(v)
         if frame['kind']!='LIGHT' or frame['stage']!='RAW' or not frame['night'] or not any(values.values()):continue
         key=signature(frame,values)
         g=groups.setdefault(key,{'signature':key,'components':values,'frame_ids':[],'filters':set(),'sessions':set(),'unassigned':0,'bayer':set(),'raw_signatures':set(),'unreviewed':set()})
         g['raw_signatures'].add(signature(frame,reported))
-        g['unreviewed'].update(f'{k}:{v}' for k,v in own.items() if v and v not in aliases.get(k,{}))
+        g['unreviewed'].update(f'{k}:{v}' for k,v in own.items() if v and v not in aliases.get(k,{}) and (values.get('camera') or '') not in splits.get(k,{}).get(v,{}))
         g['frame_ids'].append(frame['id']);g['unassigned']+=frame['train_id'] is None
         g['sessions'].add((frame['target'],frame['night']))
         if frame.get('filter'):g['filters'].add(str(frame['filter']))
@@ -98,7 +109,7 @@ def detected(frames,trains,rules,aliases=None,sensors=None,moves=None,known=None
         saved={k:v for k,v in train['components'].items() if k in choices}
         for to,name,source in placements(saved,moves):
             if to!=source:corrected.setdefault(source,{})[name]=to
-        for k,v in canonical(placed(saved,moves),aliases).items():
+        for k,v in canonical(placed(saved,moves),aliases,splits).items():
             if v:choices[k].add(v)
     rule_map={r['signature']:r['train_id'] for r in rules}
     suggestions=[]
@@ -109,7 +120,7 @@ def detected(frames,trains,rules,aliases=None,sensors=None,moves=None,known=None
         g['bayer']=sorted(g['bayer']);confirmed=sensors.get(g['components'].get('camera'))
         g['sensor'],g['sensor_evidence']=(confirmed,'confirmed') if confirmed else ('color','header') if g['bayer'] else ('mono','presumed')
         suggestions.append(g)
-    return {'choices':{k:sorted(v) for k,v in choices.items()},'suggestions':sorted(suggestions,key=lambda g:-len(g['frame_ids'])),'aliases':aliases,'moves':corrected}
+    return {'choices':{k:sorted(v) for k,v in choices.items()},'suggestions':sorted(suggestions,key=lambda g:-len(g['frame_ids'])),'aliases':aliases,'moves':corrected,'splits':splits}
 
 def sensor_conflict(suggestion,train_components):
     """Only a Bayer pattern or a sensor confirmed in the review is firm enough to reject a train."""
