@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0
 
 - **Equipment review**, a new step before Optical trains. It lists every equipment name reported in the headers with frame counts, nights and header evidence, and suggests duplicates: names identical apart from case, punctuation, an ASCOM prefix or a connection suffix such as `(USB2.0)`, shortened names, and names sharing a model word (for cameras also comparing pixel size, image size and Bayer pattern). Merge names into one device, mark them as different devices, or confirm a name on its own.
 - Each confirmed device collects specifications: from the headers first (pixel size, image size, sensor type, focal length, aperture, calculated focal ratio), then from values you enter, and on request from the local AI model for fields the headers do not answer. AI suggestions stay marked unverified until you accept them.
