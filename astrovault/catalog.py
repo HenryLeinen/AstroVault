@@ -11,8 +11,9 @@ from .metadata import SUPPORTED, metadata_records
 from .targets import processed_target, processed_order
 from .quality import METRICS, METADATA_REVISION, enrich
 from .monthly import aggregate as monthly_summary
-from .equipment import SENSORS, detected, sensor_conflict, signature
+from .equipment import SENSORS, canonical, components, default_for, detected, placed, sensor_conflict, signature
 from .sessions import associate, compatibility
+from .software import RASTER
 from .paths import within
 from .coordinates import reference_positions, suggest, separation
 
@@ -65,6 +66,17 @@ class Catalog:
             c.execute('CREATE TABLE IF NOT EXISTS stack_logs(path TEXT PRIMARY KEY, mtime INTEGER NOT NULL, size INTEGER NOT NULL, data TEXT NOT NULL)')
             c.execute('CREATE TABLE IF NOT EXISTS train_defaults(signature TEXT PRIMARY KEY, train_id INTEGER NOT NULL REFERENCES trains(id))')
             self._migrate_train_filters(c)
+            # Equipment review: confirmed items, the reported header names mapped to them, and name pairs marked as different.
+            c.execute("CREATE TABLE IF NOT EXISTS equipment_items(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL, specs TEXT NOT NULL DEFAULT '{}', UNIQUE(kind,name))")
+            c.execute('CREATE TABLE IF NOT EXISTS equipment_aliases(kind TEXT NOT NULL, raw TEXT NOT NULL, item_id INTEGER NOT NULL REFERENCES equipment_items(id) ON DELETE CASCADE, PRIMARY KEY(kind,raw))')
+            c.execute('CREATE TABLE IF NOT EXISTS equipment_distinct(kind TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, PRIMARY KEY(kind,a,b))')
+            # Names reported in the wrong category (a mount in TELESCOP), and items added by hand without a reported name.
+            c.execute('CREATE TABLE IF NOT EXISTS equipment_moves(source TEXT NOT NULL, raw TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(source,raw))')
+            if 'manual' not in {r[1] for r in c.execute('PRAGMA table_info(equipment_items)')}:
+                c.execute('ALTER TABLE equipment_items ADD COLUMN manual INTEGER NOT NULL DEFAULT 0')
+            # Images cataloged before their software tags were read: the next scan reads them again, other files stay unchanged.
+            if c.execute("INSERT OR IGNORE INTO catalog_meta VALUES('image_software','1')").rowcount:
+                c.execute('UPDATE frames SET mtime=-1 WHERE present=1 AND ('+' OR '.join('lower(path) LIKE ?' for _ in RASTER)+')',['%'+s for s in sorted(RASTER)])
             revision=c.execute("SELECT value FROM catalog_meta WHERE key='metadata_revision'").fetchone()
             if revision is None or revision[0]!=METADATA_REVISION:
                 c.execute('UPDATE frames SET mtime=-1 WHERE present=1')
@@ -88,6 +100,194 @@ class Catalog:
             total,color=c.execute(f"SELECT COUNT(*),SUM({bayer}) FROM frames WHERE kind='LIGHT' AND stage='RAW' AND unregistered=0 AND {where}",(value,)).fetchone()
             if total:return 'color' if color else 'mono'
         return ''
+    # --- equipment review ---------------------------------------------------------------------
+    def _equipment_state(self,c):
+        items={r['id']:{'id':r['id'],'kind':r['kind'],'name':r['name'],'manual':bool(r['manual']),'specs':json.loads(r['specs'] or '{}')} for r in c.execute('SELECT * FROM equipment_items')}
+        aliases={}
+        for r in c.execute('SELECT kind,raw,item_id FROM equipment_aliases'):aliases.setdefault(r['kind'],{})[r['raw']]=r['item_id']
+        distinct={(r['kind'],r['a'],r['b']) for r in c.execute('SELECT kind,a,b FROM equipment_distinct')}
+        moves={(r['source'],r['raw']):r['kind'] for r in c.execute('SELECT source,raw,kind FROM equipment_moves')}
+        # A name confirmed as an optical tube, or given to one, is not taken for a mount.
+        for name in [*aliases.get('telescope',{}),*(i['name'] for i in items.values() if i['kind']=='telescope')]:moves.setdefault(('telescope',name),'telescope')
+        return items,aliases,distinct,moves
+    def equipment_aliases(self):
+        """For optical-train detection: {kind: {reported name: confirmed name}}, {confirmed camera name: sensor},
+        {(reported as, name): category} and {kind: [confirmed names]}."""
+        with self.connect() as c:items,aliases,_,moves=self._equipment_state(c)
+        names={kind:{raw:items[i]['name'] for raw,i in mapping.items()} for kind,mapping in aliases.items()}
+        sensors={};known={}
+        for item in items.values():
+            known.setdefault(item['kind'],[]).append(item['name'])
+            sensor=item['specs'].get('sensor') or {}
+            if item['kind']=='camera' and (sensor.get('source')=='manual' or sensor.get('verified')) and sensor.get('value') in SENSORS:
+                sensors[item['name']]=sensor['value']
+        return names,sensors,moves,known
+    def equipment_review(self):
+        from .inventory import review
+        version=self.version()
+        cached=getattr(self,'_review_cache',None)
+        if cached and cached[0]==version:return cached[1]
+        with self.connect() as c:items,aliases,distinct,moves=self._equipment_state(c)
+        value=review(self.frames(),items,aliases,distinct,moves)
+        self._review_cache=(version,value)
+        return value
+    def _configurations(self):
+        """Raw-light configurations under the current review: ({unassigned frame id: signature}, {signature: signatures of its reported names})."""
+        aliases,_,moves,_=self.equipment_aliases();keys={};variants={}
+        for f in self.frames():
+            if not f['present'] or f['scan_error'] or f['kind']!='LIGHT' or f['stage']!='RAW':continue
+            reported=components(f);key=signature(f,canonical(placed(reported,moves),aliases))
+            variants.setdefault(key,set()).add(signature(f,reported))
+            if f['train_id'] is None:keys[f['id']]=key
+        return keys,variants
+    def _default_rules(self):return {r['signature']:r['train_id'] for r in self.train_defaults()}
+    def review_equipment(self,data):
+        """Apply one review action. Merging, moving or renaming devices changes how configurations are identified, so
+        default trains are carried over to the configurations that replace the old ones."""
+        rules=self._default_rules() if data.get('action') in ('confirm','unconfirm','rename','merge','move','delete') else {}
+        before={raw:train for key,variants in self._configurations()[1].items() for train in [default_for(rules,key,variants)] if train is not None for raw in variants} if rules else {}
+        result=self._review_equipment(data)
+        if before:
+            rules=self._default_rules();carried=[]
+            for key,variants in self._configurations()[1].items():
+                trains={before[raw] for raw in variants if raw in before}
+                if default_for(rules,key,variants) is None and len(trains)==1:carried.append((key,trains.pop()))
+            with self.connect() as c:c.executemany('INSERT OR IGNORE INTO train_defaults VALUES(?,?)',carried)
+        return result
+    def _review_equipment(self,data):
+        """Confirm reported names as one item, separate them, undo a confirmation, add an item, merge or move items,
+        rename an item or edit its specifications."""
+        from .inventory import REVIEW_KINDS,SPEC_FIELDS,SENSOR_VALUES
+        from .software import SOFTWARE_KINDS
+        action=data.get('action')
+        reported={(r['kind'],r['name']):r['sources'] for r in self.equipment_review()['reported']} if action in ('move','add') else {}
+        with self.connect() as c:
+            by_name=action in ('confirm','separate','unconfirm') or action=='move' and data.get('item_id') is None
+            if by_name or action=='add':
+                kind=data.get('kind')
+                if kind not in REVIEW_KINDS:raise ValueError('Unknown equipment type')
+            if action=='move':
+                to=data.get('to')
+                if to not in REVIEW_KINDS:raise ValueError('Unknown equipment type')
+            if by_name:
+                names=[str(n) for n in data.get('names') or ([data['name']] if action=='unconfirm' and data.get('name') else [])]
+                if not names or len(names)>100 or any(not n.strip() for n in names):raise ValueError('Choose at least one reported name')
+            if action=='confirm':
+                label=str(data.get('label') or names[0]).strip()
+                if not label or len(label)>200:raise ValueError('Give the equipment a name (up to 200 characters)')
+                row=c.execute('SELECT id FROM equipment_items WHERE kind=? AND name=?',(kind,label)).fetchone()
+                item_id=row['id'] if row else c.execute('INSERT INTO equipment_items(kind,name) VALUES(?,?)',(kind,label)).lastrowid
+                c.executemany('INSERT INTO equipment_aliases VALUES(?,?,?) ON CONFLICT(kind,raw) DO UPDATE SET item_id=excluded.item_id',[(kind,n,item_id) for n in names])
+                c.executemany('DELETE FROM equipment_distinct WHERE kind=? AND a=? AND b=?',[(kind,*sorted((a,b))) for a in names for b in names if a<b])
+                result={'item_id':item_id}
+            elif action=='add':
+                label=str(data.get('label') or '').strip()
+                if not label or len(label)>200:raise ValueError('Give the equipment a name (up to 200 characters)')
+                if c.execute('SELECT id FROM equipment_items WHERE kind=? AND name=?',(kind,label)).fetchone():raise ValueError('This category already has an item with this name.')
+                item_id=c.execute('INSERT INTO equipment_items(kind,name,manual) VALUES(?,?,1)',(kind,label)).lastrowid
+                if (kind,label) in reported:c.execute('INSERT OR IGNORE INTO equipment_aliases VALUES(?,?,?)',(kind,label,item_id))
+                result={'item_id':item_id}
+            elif action=='move' and by_name:
+                self._check_move(kind,to,SOFTWARE_KINDS)
+                unknown=[n for n in names if (kind,n) not in reported]
+                if unknown:raise ValueError('Not reported in this category: '+', '.join(unknown))
+                self._move_names(c,kind,names,to,reported)
+                c.executemany('DELETE FROM equipment_aliases WHERE kind=? AND raw=?',[(kind,n) for n in names])
+                result={'moved':len(names)}
+            elif action=='separate':
+                if len(names)<2:raise ValueError('Choose at least two names that are different devices')
+                c.executemany('INSERT OR IGNORE INTO equipment_distinct VALUES(?,?,?)',[(kind,a,b) for a in names for b in names if a<b])
+                result={'separated':len(names)}
+            elif action=='unconfirm':
+                c.executemany('DELETE FROM equipment_aliases WHERE kind=? AND raw=?',[(kind,n) for n in names])
+                result={'unconfirmed':len(names)}
+            elif action in ('rename','specs','accept','delete','merge','move'):
+                item_id=data.get('item_id')
+                if type(item_id) is not int:raise ValueError('Choose an equipment item')
+                row=c.execute('SELECT * FROM equipment_items WHERE id=?',(item_id,)).fetchone()
+                if row is None:raise ValueError('Unknown equipment item')
+                specs=json.loads(row['specs'] or '{}');fields=dict(SPEC_FIELDS[row['kind']])
+                if action=='rename':
+                    label=str(data.get('label') or '').strip()
+                    if not label or len(label)>200:raise ValueError('Give the equipment a name (up to 200 characters)')
+                    if c.execute('SELECT id FROM equipment_items WHERE kind=? AND name=? AND id!=?',(row['kind'],label,item_id)).fetchone():
+                        raise ValueError('Another item already has this name. Confirm the reported names under that item instead.')
+                    c.execute('UPDATE equipment_items SET name=? WHERE id=?',(label,item_id))
+                elif action=='merge':
+                    into=data.get('into')
+                    target=c.execute('SELECT * FROM equipment_items WHERE id=?',(into,)).fetchone() if type(into) is int else None
+                    if target is None or into==item_id:raise ValueError('Choose another device to merge into')
+                    if target['kind']!=row['kind']:raise ValueError('Only devices of the same category can be merged')
+                    # The target's values win, but a value the user entered or accepted is never lost to an unverified suggestion.
+                    rank=lambda s:0 if not s else 3 if s.get('source')=='manual' else 2 if s.get('verified') else 1
+                    merged=json.loads(target['specs'] or '{}')
+                    for field,value in specs.items():
+                        if rank(value)>rank(merged.get(field)):merged[field]=value
+                    c.execute('UPDATE equipment_aliases SET item_id=? WHERE item_id=?',(into,item_id))
+                    # Optical trains saved with the old device name keep matching.
+                    c.execute('INSERT OR IGNORE INTO equipment_aliases VALUES(?,?,?)',(row['kind'],row['name'],into))
+                    names=[r['raw'] for r in c.execute('SELECT raw FROM equipment_aliases WHERE item_id=?',(into,))]
+                    c.executemany('DELETE FROM equipment_distinct WHERE kind=? AND a=? AND b=?',[(row['kind'],a,b) for a in names for b in names if a<b])
+                    c.execute('UPDATE equipment_items SET specs=? WHERE id=?',(json.dumps(merged),into))
+                    c.execute('DELETE FROM equipment_items WHERE id=?',(item_id,))
+                    item_id=into
+                elif action=='move':
+                    self._check_move(row['kind'],to,SOFTWARE_KINDS)
+                    if c.execute('SELECT id FROM equipment_items WHERE kind=? AND name=?',(to,row['name'])).fetchone():
+                        raise ValueError('That category already has a device with this name. Rename one of them first, then merge them there.')
+                    names=[r['raw'] for r in c.execute('SELECT raw FROM equipment_aliases WHERE item_id=?',(item_id,))]
+                    self._move_names(c,row['kind'],{*names,row['name']},to,reported)
+                    c.execute('UPDATE OR IGNORE equipment_aliases SET kind=? WHERE item_id=?',(to,item_id))
+                    c.execute('DELETE FROM equipment_aliases WHERE item_id=? AND kind!=?',(item_id,to))
+                    c.execute('UPDATE equipment_items SET kind=?,specs=? WHERE id=?',(to,json.dumps({f:v for f,v in specs.items() if f in dict(SPEC_FIELDS[to])}),item_id))
+                elif action=='delete':
+                    c.execute('DELETE FROM equipment_aliases WHERE item_id=?',(item_id,));c.execute('DELETE FROM equipment_items WHERE id=?',(item_id,))
+                else:
+                    changes=data.get('specs') if action=='specs' else {f:None for f in data.get('fields') or []}
+                    if not isinstance(changes,dict):raise ValueError('Specifications must be an object')
+                    for field,value in changes.items():
+                        if field not in fields:raise ValueError(f'Unknown specification: {field}')
+                        if action=='accept':
+                            if (specs.get(field) or {}).get('source')!='ai':raise ValueError(f'No suggestion to accept for {fields[field]}')
+                            specs[field]['verified']=True;continue
+                        value='' if value is None else str(value).strip()
+                        if len(value)>200:raise ValueError(f'{fields[field]} is too long')
+                        if field=='sensor' and value not in ('',*SENSOR_VALUES):raise ValueError('Sensor must be mono or color')
+                        if value:specs[field]={'value':value,'source':'manual'}
+                        elif (specs.get(field) or {}).get('source')=='manual':specs.pop(field)  # an empty field keeps AI suggestions
+                    c.execute('UPDATE equipment_items SET specs=? WHERE id=?',(json.dumps(specs),item_id))
+                result={'item_id':item_id}
+            else:raise ValueError('Unknown equipment review action')
+            # Items whose names were all moved elsewhere or unconfirmed go away unless they hold entered specifications.
+            c.execute("DELETE FROM equipment_items WHERE id NOT IN (SELECT item_id FROM equipment_aliases) AND specs='{}' AND manual=0")
+        return result
+    @staticmethod
+    def _check_move(kind,to,software):
+        if kind==to:raise ValueError('Choose another category')
+        if (kind in software)!=(to in software):raise ValueError('Devices and software cannot change places')
+    @staticmethod
+    def _move_names(c,kind,names,to,reported):
+        c.executemany('INSERT INTO equipment_moves VALUES(?,?,?) ON CONFLICT(source,raw) DO UPDATE SET kind=excluded.kind',
+                      [(source,name,to) for name in names for source in reported.get((kind,name),[kind])])
+    def research_equipment(self,item_id,url,model):
+        """Store the local model's specification suggestions for one item; entered and accepted values are kept."""
+        from .inventory import research,header_specs,names
+        if type(item_id) is not int:raise ValueError('Choose an equipment item')
+        with self.connect() as c:
+            items,aliases,_,moves=self._equipment_state(c)
+        item=items.get(item_id)
+        if item is None:raise ValueError('Unknown equipment item')
+        reported=[n for n,i in aliases.get(item['kind'],{}).items() if i==item_id]
+        found=names(self.frames(),moves)[item['kind']]
+        suggestions=research(item,reported,header_specs([found[n] for n in reported if n in found]),url,model)
+        with self.connect() as c:
+            specs=json.loads(c.execute('SELECT specs FROM equipment_items WHERE id=?',(item_id,)).fetchone()['specs'] or '{}')
+            for field,value in suggestions.items():
+                current=specs.get(field) or {}
+                if current.get('source')=='manual' or current.get('verified'):continue
+                specs[field]=value
+            c.execute('UPDATE equipment_items SET specs=? WHERE id=?',(json.dumps(specs),item_id))
+        return {'item_id':item_id,'suggested':sorted(suggestions)}
     def set_train_sensor(self,data):
         train_id=data.get('train_id');sensor=str(data.get('sensor') or '')
         if type(train_id) is not int:raise ValueError('Choose an optical train')
@@ -418,15 +618,15 @@ class Catalog:
         with self.connect() as c:
             return [dict(r) for r in c.execute('SELECT * FROM train_defaults')]
     def equipment(self):
-        return detected(self.frames(),self.trains(),self.train_defaults())
+        return detected(self.frames(),self.trains(),self.train_defaults(),*self.equipment_aliases())
     def apply_train_defaults(self):
-        rules={r['signature']:r['train_id'] for r in self.train_defaults()}
+        rules=self._default_rules()
         if not rules:return 0
-        updates=[]
-        for f in self.frames():
-            if not f['present'] or f['scan_error'] or f['kind']!='LIGHT' or f['stage']!='RAW' or f['train_id'] is not None:continue
-            key=signature(f)
-            if key in rules:updates.append((rules[key],f['id']))
+        # A configuration merged in the equipment review takes the default of its reported-name variants,
+        # so the rule is resolved per configuration, as the Optical trains page shows it.
+        keys,variants=self._configurations()
+        trains={key:default_for(rules,key,raw) for key,raw in variants.items()}
+        updates=[(trains[key],frame_id) for frame_id,key in keys.items() if trains[key] is not None]
         with self.connect() as c:
             c.executemany('UPDATE frames SET train_id=? WHERE id=? AND train_id IS NULL',updates)
         return len(updates)
@@ -442,7 +642,7 @@ class Catalog:
             if type(train_id) is not int:raise ValueError('Choose an optical train')
             train=c.execute('SELECT components FROM trains WHERE id=?',(train_id,)).fetchone()
             if train is None:raise ValueError('Unknown optical train')
-            chosen=json.loads(train['components'])
+            chosen=json.loads(train['components']);aliases,_,moves,_=self.equipment_aliases();chosen=canonical(placed({k:v for k,v in chosen.items() if k!='sensor'},moves),aliases)|{'sensor':chosen.get('sensor','')}
             conflicts=[k for k,v in suggestion['components'].items() if v and chosen.get(k)!=v]+(['sensor'] if sensor_conflict(suggestion,chosen) else [])
             if conflicts:raise ValueError('Optical train conflicts with detected '+', '.join(conflicts))
             c.execute('INSERT INTO train_defaults VALUES(?,?) ON CONFLICT(signature) DO UPDATE SET train_id=excluded.train_id',(key,train_id))
@@ -639,7 +839,7 @@ class Catalog:
                                   'frame_ids':[i for member in members for i in member['frame_ids']]})
         members=lambda c:[x for x in sess if x['target']==c['target'] and c['first']<=x['night']<=c['last']]
         evidence=associate(rows,sess,campaigns,self.links(),self.stack_logs(),settings,self.roots(),source_map,members)
-        return {'stack_logs':evidence['logs'],'equipment':detected(rows,self.trains(),self.train_defaults()),'quality_exports':self.quality_exports(),'settings':self.settings(),'roots':self.roots(),'trains':self.trains(),'frames':rows,'links':self.links(),'processing_records':self.processing_records(),
+        return {'stack_logs':evidence['logs'],'equipment':detected(rows,self.trains(),self.train_defaults(),*self.equipment_aliases()),'quality_exports':self.quality_exports(),'settings':self.settings(),'roots':self.roots(),'trains':self.trains(),'frames':rows,'links':self.links(),'processing_records':self.processing_records(),
                 'targets':list(targets.values()),'sessions':sorted(sess,key=lambda x:x['night'],reverse=True),'campaigns':campaigns,
                 'stats':{'exposure':sum(r['exposure'] or 0 for r in lights),'raw_lights':len(lights),'sessions':len(sess),
                          'nights':len({r['night'] for r in lights if r['night']}),'targets':len(targets),'years':years,'monthly':monthly_summary(lights),

@@ -1,6 +1,6 @@
 from . import processing
 from . import selection
-from .assistant import Assistant
+from .assistant import OLLAMA_URL, Assistant
 from .folders import browse as browse_folders
 import argparse
 import gzip
@@ -151,6 +151,8 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,{'conversations':assistant.conversations()})
                 if url.path=='/api/assistant-conversation':
                     return self.respond(200,assistant.conversation(parse_qs(url.query)['id'][0]))
+                if url.path=='/api/equipment-review':
+                    return self.respond(200,catalog.equipment_review())
                 if url.path=='/api/frame-header':
                     return self.respond(200,catalog.frame_header(int(parse_qs(url.query)['id'][0])))
                 if url.path=='/api/assets':
@@ -192,7 +194,7 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,payload,'image/jpeg')
                 if url.path=='/api/candidates':
                     return self.respond(200,catalog.candidates(int(parse_qs(url.query)['id'][0])))
-                assets={'/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
+                assets={'/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/inventory.js':'inventory.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
                 if url.path not in assets:
                     return self.respond(404,{'error':'Not found'})
                 name=assets[url.path]
@@ -255,6 +257,15 @@ def make_handler(catalog, allowed_hosts=()):
                 elif path=='/api/train-default': value=catalog.set_train_default(data)
                 elif path=='/api/trains': value=catalog.add_train(data)
                 elif path=='/api/train-sensor': value=catalog.set_train_sensor(data)
+                elif path=='/api/equipment-review': value=catalog.review_equipment(data)
+                elif path=='/api/equipment-research':
+                    # The local model shares one GPU with Ask AI, so research waits for a free model.
+                    status=assistant.status()
+                    if not status['available']:return self.respond(503,{'error':status['error']})
+                    if not assistant_busy.acquire(blocking=False):
+                        return self.respond(409,{'error':'The local AI model is busy answering another question. Try again in a moment.'})
+                    try:value=catalog.research_equipment(data.get('item_id'),OLLAMA_URL,status['model'])
+                    finally:assistant_busy.release()
                 elif path=='/api/assign': value=catalog.assign(data['ids'],data.get('train_id'))
                 elif path=='/api/links': value=catalog.link(int(data['child_id']),int(data['parent_id']),data['relation'])
                 elif path=='/api/scan':

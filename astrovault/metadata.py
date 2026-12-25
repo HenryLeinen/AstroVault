@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from .quality import extract
 from .calibration import classify, classify_light
 from .coordinates import position
+from .software import RASTER, image_software
 
 SUPPORTED = {'.fits', '.fit', '.fts', '.xisf', '.tif', '.tiff', '.png', '.jpg', '.jpeg', '.gif'}
 
@@ -108,7 +109,7 @@ def number(value):
 def metadata(path, settings, header=None, image_index=0):
     path = Path(path)
     suffix = path.suffix.lower()
-    h = header if header is not None else fits_header(path) if suffix in {'.fits', '.fit', '.fts'} else xisf_header(path) if suffix == '.xisf' else {}
+    h = header if header is not None else fits_header(path) if suffix in {'.fits', '.fit', '.fts'} else xisf_header(path) if suffix == '.xisf' else image_software(path) if suffix in RASTER else {}
     # Explicit AstroVault metadata sidecar; overrides are retained in the raw record.
     sidecar = Path(str(path) + '.json')
     if sidecar.exists():

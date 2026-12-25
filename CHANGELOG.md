@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Equipment review**, a new step before Optical trains. It lists every equipment name reported in the headers with frame counts, nights and header evidence, and suggests duplicates: names identical apart from case, punctuation, an ASCOM prefix or a connection suffix such as `(USB2.0)`, shortened names, and names sharing a model word (for cameras also comparing pixel size, image size and Bayer pattern). Merge names into one device, mark them as different devices, or confirm a name on its own.
+- Each confirmed device collects specifications: from the headers first (pixel size, image size, sensor type, focal length, aperture, calculated focal ratio), then from values you enter, and on request from the local AI model for fields the headers do not answer. AI suggestions stay marked unverified until you accept them.
+- Mounts that capture software writes into the telescope header (for example `SkyWatcher HEQ5` in `TELESCOP`) now appear under **Mounts** instead of Optical tubes, in the review and in optical trains. Any reported name or confirmed device can be moved to another category.
+- New categories **Capture software** and **Processing software**, filled from FITS and XISF headers, the PixInsight processing history (including BlurXTerminator, NoiseXTerminator, StarXTerminator and GraXpert) and software tags in TIFF, JPEG and PNG images. Versions of one program count as one entry. The first scan after the upgrade reads the TIFF, JPEG and PNG files once more to collect their tags.
+- Confirmed devices can be merged with another device of the same category; reported names, missing specifications, saved trains and default trains carry over. Devices and programs that no image names can be added by hand.
+- Optical-train detection groups frames by confirmed device, so one setup reported under two names becomes one configuration; it takes over the default train of its name variants, and defaults assign the frames of all variants. The Optical trains page shows which names are not reviewed yet. A camera sensor set in the review is firm evidence when choosing a default train.
+
 ## 0.14.0
 
 - Optical trains no longer include filters. A train is now either **monochrome** or **color** (one-shot color); filters stay a property of each light frame, so one mono train covers all its filters. Detected configurations show the sensor (color when the headers carry a Bayer pattern, otherwise probably monochrome) and list the filters used only for reference. A default train marked monochrome is refused for a configuration with a Bayer pattern. Saved trains get a sensor selector. On upgrade, filter lists stored in existing trains move to their notes and each train's sensor is set from its raw lights.

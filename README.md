@@ -89,6 +89,7 @@ When upgrading from version 0.1, the first launch migrates the per-file catalog 
 - Nightly target sessions grouped by observing night and equipment. Early-morning exposures default to the previous night using the configurable local noon boundary. UTC acquisition times are retained.
 - Consecutive-night target campaigns, including different optical trains. Target names must currently agree exactly.
 - Target name/train search and sorting by integration, name, recency or session count. Session search and date ranges. Frame search, frame/stage filters and sorting.
+- Equipment review: confirm the equipment names reported in headers, merge duplicates such as `(USB2.0)` variants, and collect specifications from headers and the local AI model.
 - Complete named optical configurations: telescope, mount, camera, sensor type (monochrome or color), filter wheel, guide scope/camera, focuser, rotator and notes. Filters are recorded per frame, not per train. Batch assignment to frames; create a new configuration when equipment changes.
 - Calibration candidates with explicit matching reasons and unknown fields. Masters rank ahead of individual calibration frames. No automatic confirmation.
 - Manual many-to-many calibration and processing provenance links, including masters to their source frames. Cycles are rejected.
@@ -251,6 +252,20 @@ Run `node tests/test_target_interval.cjs` for acquisition-interval checks, inclu
 
 
 ### Detected equipment and session-derived optical trains
+
+### Equipment review (before optical trains)
+
+Capture software sometimes reports one device under several names: `ASCOM ToupTek FilterWheel` and `ASCOM.ToupTek.FilterWheel`, a camera with `(USB2.0)` appended, or a focuser name cut off after 20 characters. Open **Equipment review** before **Optical trains** to confirm every reported name as a device:
+
+* **Possible duplicates** groups names that are identical apart from case, punctuation, an ASCOM prefix or a connection suffix (very likely), where one name is a shortened form of the other (probably), or that share a model word (possibly; different serial numbers can mean two units). For cameras, the headers' pixel size, image size and Bayer pattern are compared too. Check the names that belong together, give the device a name and choose **Merge checked names as one device**, or **These are different devices** so the group is not suggested again.
+* **Not reviewed yet** lists the remaining names with frame counts, nights and header evidence. Confirm a name as its own device, merge several selected names, or add them to an existing device.
+* **Mounts reported as telescopes**: some capture software writes the mount into `TELESCOP`. Known mount names (HEQ5, EQ6-R, SkyGuider, AM5, NYX-101 and others) are listed under **Mounts** automatically, marked **Reported under Optical tubes**. For any other name in the wrong category, select it and use **Move selected**, or open **Merge or move** on a confirmed device. Optical trains follow the correction.
+* **Merge or move** on a confirmed device also merges it into another device of the same category, for duplicates noticed only after confirming. The other device takes over the reported names and any specifications it lacks; values you entered are kept over AI suggestions. Saved optical trains and default trains keep working.
+* **Capture software** and **Processing software** list the programs named by FITS `SWCREATE`/`PROGRAM`/`SOFTWARE`/`CREATOR` headers, the PixInsight processing history (which names tools such as BlurXTerminator) and the software tags of TIFF, JPEG and PNG images. Versions of one program are combined. Many programs, such as AutoStakkert!, often leave no trace in the files; add those by hand. Software is not part of an optical train.
+* **Add a device** or **Add a program** records one that no image names. Added devices are also offered when configuring optical trains.
+* **Confirmed devices** shows each device's reported names and specifications. Values come from the headers first (pixel size, image size, Bayer pattern, focal length, aperture; the focal ratio is calculated). **Suggest specifications with local AI** asks the Ask AI model (Ollama) for the fields the headers do not answer, such as manufacturer, sensor chip or optical design. A small local model is often wrong about niche equipment, so suggestions are marked **AI · unverified** until you **Accept** them, and values you enter always win. Nothing leaves the computer.
+
+Optical-train detection then groups frames by confirmed device, so one setup reported under two camera names becomes one configuration. Names that are not reviewed keep working as before, and a merged configuration takes over the default train of its name variants. A camera sensor (mono or color) entered or accepted in the review counts as firm evidence when choosing a default train. Renaming a device does not change optical trains saved earlier; they keep matching through the reported names.
 
 Open **Optical trains** to review equipment combinations detected in dated raw-light sessions. Select **Configure train from these sessions** to populate a new profile from its telescope, imaging camera, sensor type and reported accessories. Review its name and equipment, then save. The configuration form uses equipment selectors; **Add equipment missing from headers** adds an option for components not reported by your acquisition software. Saved profiles remain historical snapshots, and existing free-text profiles remain available.
 
