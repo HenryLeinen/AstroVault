@@ -21,6 +21,21 @@ def identifiers(text):
 def reference():
     return json.loads((Path(__file__).parent/'data/catalog-aliases.json').read_text())
 
+@lru_cache(maxsize=1)
+def declinations():
+    return json.loads((Path(__file__).parent/'data/catalog-declinations.json').read_text())['declinations']
+
+def reachable(catalog,settings):
+    """Which entries climb to the minimum altitude at home: ({number}, facts), or (None, None) without a home position.
+
+    An object is highest when it crosses the meridian, at 90° minus the difference between its declination and the
+    latitude. Horizon obstructions, season and the length of the night are not considered."""
+    latitude=settings.get('home_latitude')
+    if latitude is None:return None,None
+    altitude=settings.get('min_altitude_degrees',0);values=declinations()[catalog]
+    numbers={n for n,dec in enumerate(values,1) if dec is not None and 90-abs(latitude-dec)>=altitude}
+    return numbers,{'min_altitude':altitude,'unknown':values.count(None),'dec_min':max(-90,latitude-90+altitude),'dec_max':min(90,latitude+90-altitude)}
+
 @lru_cache(maxsize=4)
 def entries(catalog):
     if catalog not in CATALOGS:raise ValueError('Unknown catalog')
@@ -48,10 +63,11 @@ def summarize(snapshot,catalog='messier',query='',status='',page=0):
     for name,t in targets.items():
         tokens={normal(name)}|{normal(i) for i in identifiers(name)}
         for token in tokens:index.setdefault(token,set()).add(name)
-    rows=[];covered=0
+    rows=[];covered=0;home,facts=reachable(catalog,snapshot.get('settings') or {});home_covered=0
     for entry in entries(catalog):
         names=sorted(set().union(*(index.get(token,set()) for token in entry['tokens'])))
         matched=[targets[n] for n in names];imaged=bool(matched);covered+=imaged
+        home_covered+=bool(imaged and home and entry['number'] in home)
         if status=='imaged' and not imaged or status=='missing' and imaged:continue
         if query and normal(query) not in normal(' '.join([entry['name']]+entry['aliases']+names)):continue
         cover=next((t['cover_id'] for t in matched if t.get('cover_is_preferred') and t.get('cover_id')),None)
@@ -60,6 +76,7 @@ def summarize(snapshot,catalog='messier',query='',status='',page=0):
             'exposure':sum(t['exposure'] for t in matched),'raw_count':sum(t['count'] for t in matched),
             'processed_count':sum(t.get('processed_count',0) for t in matched)})
     total=CATALOGS[catalog][2];size=48;pages=max(1,(len(rows)+size-1)//size);page=min(page,pages-1)
-    return {'catalog':catalog,'label':CATALOGS[catalog][0],'total':total,'covered':covered,'percent':100*covered/total,
+    if facts:facts|={'total':len(home),'covered':home_covered,'percent':100*home_covered/len(home) if home else 0}
+    return {'home':facts,'catalog':catalog,'label':CATALOGS[catalog][0],'total':total,'covered':covered,'percent':100*covered/total,
         'matching':len(rows),'page':page,'pages':pages,'page_size':size,'objects':rows[page*size:(page+1)*size],
         'sources':reference()['sources']}

@@ -18,7 +18,8 @@ from .paths import within
 from .coordinates import reference_positions, suggest, separation
 
 DEFAULTS = {'timezone':'Europe/Berlin', 'night_boundary_hour':12, 'campaign_gap_days':1,
-            'temperature_tolerance':2.0, 'calibration_age_days':90, 'coordinate_match_degrees':1.0}
+            'temperature_tolerance':2.0, 'calibration_age_days':90, 'coordinate_match_degrees':1.0,
+            'home_latitude':None, 'home_longitude':None, 'min_altitude_degrees':20}
 FIELDS = 'path image_index image_name kind stage target observed night exposure camera telescope filter gain offset binx biny width height temperature readmode hfr fwhm eccentricity stars guiding_rms metric_meta calibration_meta ra dec coordinate_source train_id raw'.split()
 
 class Catalog:
@@ -377,6 +378,9 @@ class Catalog:
     def settings(self):
         with self.connect() as c:
             return DEFAULTS|json.loads(c.execute('SELECT value FROM settings').fetchone()[0])
+    def sites(self):
+        from .coordinates import sites
+        return sites(self.frames())
     def configure(self, data):
         from zoneinfo import ZoneInfo
         s = self.settings()
@@ -385,11 +389,13 @@ class Catalog:
         old_settings = dict(s)
         s.update(data)
         ZoneInfo(s['timezone'])
-        for k, low, high in [('night_boundary_hour',0,23),('campaign_gap_days',1,365),('calibration_age_days',1,3650),('temperature_tolerance',0,20),('coordinate_match_degrees',0.05,10)]:
+        for k, low, high in [('night_boundary_hour',0,23),('campaign_gap_days',1,365),('calibration_age_days',1,3650),('temperature_tolerance',0,20),('coordinate_match_degrees',0.05,10),('home_latitude',-90,90),('home_longitude',-180,180),('min_altitude_degrees',0,89)]:
+            if k.startswith('home_') and s[k] is None:continue
             if type(s[k]) not in (int,float) or not low <= s[k] <= high:
                 raise ValueError('Invalid setting: '+k)
         if not isinstance(s['night_boundary_hour'], int) or not isinstance(s['campaign_gap_days'],int):
             raise ValueError('Night hour and campaign gap must be integers')
+        if (s['home_latitude'] is None)!=(s['home_longitude'] is None):raise ValueError('Enter both latitude and longitude, or leave both empty')
         with self.connect() as c:
             c.execute('UPDATE settings SET value=?', (json.dumps(s),))
             if any(s[k] != old_settings[k] for k in ('timezone','night_boundary_hour')):

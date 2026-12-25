@@ -53,6 +53,33 @@ def position(header):
         return valid(_sexagesimal(h['OBJCTRA'], True), _sexagesimal(h['OBJCTDEC'], False), 'OBJCTRA/OBJCTDEC header')
     return None
 
+def site(header):
+    """Recorded observing site as (latitude, longitude) in degrees, east positive, or None."""
+    for lat, lon in (('SITELAT', 'SITELONG'), ('LAT-OBS', 'LONG-OBS'), ('Observation:Location:Latitude', 'Observation:Location:Longitude')):
+        if header.get(lat) in (None, '') or header.get(lon) in (None, ''):
+            continue
+        latitude, longitude = (_sexagesimal(header[k], False) for k in (lat, lon))
+        if latitude is None or longitude is None or abs(latitude) > 90 or not -180 <= longitude <= 360 or (latitude == 0 and longitude == 0):
+            continue
+        return latitude, longitude - 360 if longitude > 180 else longitude
+    return None
+
+def sites(frames):
+    """Observing sites named by raw images, most nights first. Positions within about 0.1° count as one site."""
+    groups = {}
+    for f in frames:
+        found = site(json.loads(f['raw'] or '{}')) if f['present'] and not f['scan_error'] and f['stage'] == 'RAW' else None
+        if found:
+            group = groups.setdefault((round(found[0], 1), round(found[1], 1)), {'positions': [], 'nights': set()})
+            group['positions'].append(found)
+            group['nights'].add(f['night'])
+    result = []
+    for group in groups.values():
+        middle = [sorted(p[i] for p in group['positions'])[len(group['positions']) // 2] for i in (0, 1)]
+        result.append({'latitude': round(middle[0], 4), 'longitude': round(middle[1], 4), 'images': len(group['positions']),
+                       'nights': len(group['nights'] - {None})})
+    return sorted(result, key=lambda s: (-s['nights'], -s['images']))
+
 def _vector(p):
     ra, dec = math.radians(p['ra']), math.radians(p['dec'])
     return (math.cos(dec) * math.cos(ra), math.cos(dec) * math.sin(ra), math.sin(dec))

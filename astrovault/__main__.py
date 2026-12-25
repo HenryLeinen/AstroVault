@@ -167,6 +167,8 @@ def make_handler(catalog, allowed_hosts=()):
                 if url.path=='/api/files':
                     query=parse_qs(url.query)
                     return self.respond_cached(lambda:registered_files(catalog.snapshot(),query.get('target',[None])[0],query.get('session',[None])[0],query.get('related',['1'])[0]!='0',query.get('folder',[''])[0],query.get('q',[''])[0],int(query.get('page',['0'])[0])))
+                if url.path=='/api/sites':
+                    return self.respond_cached(catalog.sites)
                 if url.path=='/api/coverage':
                     query=parse_qs(url.query)
                     return self.respond_cached(lambda:catalog_coverage(catalog.snapshot(),query.get('catalog',['messier'])[0],query.get('q',[''])[0],query.get('status',[''])[0],int(query.get('page',['0'])[0])))
