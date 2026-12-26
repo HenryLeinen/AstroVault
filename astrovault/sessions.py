@@ -22,13 +22,17 @@ CALIBRATION = {'DARK', 'FLAT', 'BIAS', 'DARKFLAT'}
 REQUIRED = ('FLAT', 'DARK')
 OPTIONAL = ('BIAS', 'DARKFLAT')
 
+def camera_of(frame):
+    """The camera confirmed in the equipment review, because capture programs report one camera under several names."""
+    return frame.get('camera_device') or frame['camera']
+
 def compatibility(light, cal, settings):
     """Metadata comparison of a raw light and a calibration frame: (matched, unknown, conflicts)."""
     reasons, missing, conflicts = [], [], []
     if cal.get('calibration_meta', {}).get('inferred'):
         missing.append('inferred master classification (manual review)')
     def match(key, tolerance=0, other=None):
-        a, b = (other if other is not None else light[key]), cal[key]
+        a, b = (camera_of(light), camera_of(cal)) if key == 'camera' else ((other if other is not None else light[key]), cal[key])
         if a is None or b is None or a == '' or b == '':
             missing.append(key)
         elif abs(a - b) <= tolerance if isinstance(a, (int, float)) and isinstance(b, (int, float)) else a == b:
@@ -77,7 +81,7 @@ def stack_profile(master):
     binning = _integer(tokens.get('BIN')) if 'BIN' in tokens else None
     ncombine = next((_integer(header.get(k)) for k in ('NCOMBINE', 'NSTACK', 'STACKCNT') if _integer(header.get(k))), None)
     return {'filter': tokens.get('FILTER') or master['filter'], 'binning': binning or master['binx'],
-            'exposure': exposure if exposure is not None else master['exposure'], 'camera': master['camera'], 'ncombine': ncombine}
+            'exposure': exposure if exposure is not None else master['exposure'], 'camera': camera_of(master), 'ncombine': ncombine}
 
 def _fits_stack(profile, light):
     def same(a, b, numeric=False):
@@ -85,7 +89,7 @@ def _fits_stack(profile, light):
             return True
         return abs(float(a) - float(b)) < 0.01 if numeric else str(a).casefold() == str(b).casefold()
     return (same(profile['filter'], light['filter']) and same(profile['binning'], light['binx'], True)
-            and same(profile['exposure'], light['exposure'], True) and same(profile['camera'], light['camera']))
+            and same(profile['exposure'], light['exposure'], True) and same(profile['camera'], camera_of(light)))
 
 def _raw_light(frame):
     return frame['kind'] == 'LIGHT' and frame['stage'] == 'RAW'
@@ -229,7 +233,7 @@ class Associator:
         for members in groups.values():
             members.sort(key=lambda f: f['id'])
             head = members[0]
-            sets.setdefault((head['kind'], head['camera']), []).append({
+            sets.setdefault((head['kind'], camera_of(head)), []).append({
                 'id': ('master-' if head['stage'] == 'MASTER' else 'set-') + str(head['id']), 'kind': head['kind'],
                 'stage': head['stage'], 'frame': head, 'frame_ids': [f['id'] for f in members], 'count': len(members),
                 'folder': str(PurePath(head['path']).parent), 'night': head['night'], 'filter': head['filter'],
@@ -282,7 +286,7 @@ class Associator:
         folder_parts, root_depth = PurePath(folder).parts, self._root_depth(folder)
         day = date.fromisoformat(light['night']).toordinal() if light['night'] else None
         limit = self.settings['calibration_age_days']
-        for s in self.sets.get((kind, light['camera']), []):
+        for s in self.sets.get((kind, camera_of(light)), []):
             # Cheap pre-filters for conflicts compatibility() would report anyway.
             age = abs(s['day'] - day) if s['day'] is not None and day is not None else 10**6
             if age != 10**6 and age > limit:

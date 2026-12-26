@@ -1,12 +1,14 @@
 'use strict';
 // Best stack: test stacks by PixInsight. The lights of a filter are prepared once, then every selection takes only seconds.
-const bestPix={key:'',data:null,error:'',setup:null,choice:{},request:0,timer:null};
+const bestPix={key:'',data:null,error:'',setup:null,from:null,choice:{},request:0,timer:null};
 const bestPixIds=()=>bestStack.view?bestStack.view.rows.map(r=>r.id).sort((a,b)=>a-b):[];
 const bestSize=bytes=>bytes>=1e10?`${Math.round(bytes/1e9)} GB`:bytes>=1e9?`${(bytes/1e9).toFixed(1)} GB`:`${Math.max(1,Math.round(bytes/1e6))} MB`;
 const bestSame=(a,b)=>a.length===b.length&&a.every(i=>b.includes(i));
 async function bindStacking(){
  const box=$('#best-pixinsight');if(!box)return;const key=bestKey();
  if(bestPix.key!==key)Object.assign(bestPix,{key,data:null,error:'',setup:null,choice:{}});
+ // The catalog was loaded again, so other calibration frames may be assigned now.
+ if(bestPix.setup&&bestPix.setup!=='loading'&&bestPix.from!==db)bestPix.setup=null;
  drawStacking();await loadStacking();}
 async function loadStacking(){
  const request=++bestPix.request,ids=bestPixIds();clearTimeout(bestPix.timer);if(!ids.length)return;
@@ -25,7 +27,7 @@ function stackingSetup(data,busy){const s=bestPix.setup;
  if(!s)return `<p class="hint">PixInsight calibrates and registers the lights of this filter once. After that, every selection you want to test is stacked in seconds, always from the same registered files and with the same settings. Your archive files are only read.</p><button class="primary" id="best-pix-setup" ${busy?'disabled':''}>Set up test stacks…</button>`;
  if(s==='loading')return '<p role="status">Checking calibration frames…</p>';
  const count=bestStack.view.model.lights.length,select=(kind,label,none)=>{const {options}=s[kind],choice=bestPix.choice[kind],bad=options.filter(o=>o.problem);
-  return `<label>${label}<select data-best-cal="${kind}">${options.map(o=>`<option value="${o.id}" ${o.id===choice?'selected':''} ${o.problem?'disabled':''}>${esc(calibrationText(o))}${o.problem?' – does not fit':''}</option>`).join('')}<option value="" ${choice===null?'selected':''}>${none}</option></select></label>${choice!==null?`<p class="path">${esc(options.find(o=>o.id===choice)?.folder||'')}</p>`:`<p class="hint">${tag('!','amber')} ${kind==='flat'?'Vignetting and dust stay in the stack.':'Without darks or bias frames, flats cannot correct the lights properly.'}</p>`}${bad.length?`<details><summary>${bad.length} ${bad.length===1?'set does':'sets do'} not fit</summary>${bad.map(o=>`<p class="hint">${esc(calibrationText(o))}: ${esc(o.problem)}.</p>`).join('')}</details>`:''}`;};
+  return `<label>${label}<select data-best-cal="${kind}">${options.map(o=>`<option value="${o.id}" ${o.id===choice?'selected':''} ${o.problem?'disabled':''}>${esc(calibrationText(o))}${o.assigned?' – assigned by you':''}${o.problem?' – does not fit':''}</option>`).join('')}<option value="" ${choice===null?'selected':''}>${none}</option></select></label>${choice!==null?`<p class="path">${esc(options.find(o=>o.id===choice)?.folder||'')}</p>${options.find(o=>o.id===choice)?.note?`<p class="hint">${tag('!','amber')} ${esc(options.find(o=>o.id===choice).note)}. You assigned these frames, so they can be used.</p>`:''}`:`<p class="hint">${tag('!','amber')} ${kind==='flat'?'Vignetting and dust stay in the stack.':'Without darks or bias frames, flats cannot correct the lights properly.'}</p>`}${bad.length?`<details><summary>${bad.length} ${bad.length===1?'set does':'sets do'} not fit</summary>${bad.map(o=>`<p class="hint">${esc(calibrationText(o))}: ${esc(o.problem)}.</p>`).join('')}</details>`:''}`;};
  const tight=data.needed*1.05>data.free;
  return `<div class="best-setup"><div>${select('dark','Darks or bias','No darks or bias')}</div><div>${select('flat','Flats','No flats')}</div><div><label>Working folder<span class="row"><input readonly value="${esc(data.folder)}" aria-label="Working folder"><button type="button" id="best-pix-folder">Browse…</button></span></label><p class="hint">${tight?tag('Not enough space','red')+' ':''}About ${bestSize(data.needed)} needed, ${bestSize(data.free)} free. You can remove the files at any time.</p></div></div>
  <p class="hint">AstroVault compares the pixel levels of your calibration frames with your lights, because headers alone do not reveal every wrong set.</p><div class="row"><button class="primary" id="best-pix-prepare" ${busy||tight?'disabled':''}>Prepare ${count} lights</button></div>`;}
@@ -66,7 +68,7 @@ function drawStacking(){
  box.innerHTML=`<div class="panel-head"><h2>Test stacks with PixInsight</h2></div>${body}`;bindStop();drawStackingActions();if(!data)return;
  const ask=(selector,action)=>{const b=$(selector);if(b)b.onclick=()=>guard(async()=>{b.disabled=true;try{await action();}finally{if(b.isConnected)b.disabled=false;}});};
  const begin=async(path,value)=>{bestPix.data.job=(await api(path,value)).result;await loadStacking();};
- ask('#best-pix-setup',async()=>{const key=bestPix.key;bestPix.setup='loading';drawStacking();try{const found=(await api('stacking-calibration',{ids:bestPixIds()})).result;if(bestPix.key!==key)return;bestPix.setup=found;bestPix.choice={dark:found.dark.choice,flat:found.flat.choice};}catch(error){bestPix.setup=null;throw error;}finally{if(bestPix.key===key)drawStacking();}});
+ ask('#best-pix-setup',async()=>{const key=bestPix.key;bestPix.setup='loading';drawStacking();try{const found=(await api('stacking-calibration',{ids:bestPixIds()})).result;if(bestPix.key!==key)return;bestPix.setup=found;bestPix.from=db;bestPix.choice={dark:found.dark.choice,flat:found.flat.choice};}catch(error){bestPix.setup=null;throw error;}finally{if(bestPix.key===key)drawStacking();}});
  box.querySelectorAll('[data-best-cal]').forEach(s=>s.onchange=()=>{bestPix.choice[s.dataset.bestCal]=s.value?Number(s.value):null;drawStacking();});
  if($('#best-pix-folder'))$('#best-pix-folder').onclick=()=>openFolderPicker('stacking',data.place);
  ask('#best-pix-prepare',()=>{const cal=data.set?.calibration;return begin('stacking-prepare',{ids:bestPixIds(),dark:cal?cal.dark?.id??null:bestPix.choice.dark,flat:cal?cal.flat?.id??null:bestPix.choice.flat});});

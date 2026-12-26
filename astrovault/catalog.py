@@ -709,7 +709,8 @@ class Catalog:
     def frames(self):
         with self.connect() as c:
             overrides={r['frame_id']:dict(r) for r in c.execute('SELECT * FROM frame_classifications')}
-            return [dict(r)|{key:json.loads(r[key] or '{}') for key in ('metric_meta','calibration_meta')}|({'kind':overrides[r['id']]['kind'],'stage':overrides[r['id']]['stage'],'classification_override':True} if r['id'] in overrides else {}) for r in c.execute('SELECT frames.*, trains.name AS train_name FROM frames LEFT JOIN trains ON trains.id=frames.train_id WHERE frames.unregistered=0 ORDER BY observed DESC,path,image_index')]
+            cameras={r['raw']:r['name'] for r in c.execute("SELECT a.raw,i.name FROM equipment_aliases a JOIN equipment_items i ON i.id=a.item_id WHERE a.kind='camera' AND a.raw!=i.name")}
+            return [dict(r)|({'camera_device':cameras[r['camera']]} if r['camera'] in cameras else {})|{key:json.loads(r[key] or '{}') for key in ('metric_meta','calibration_meta')}|({'kind':overrides[r['id']]['kind'],'stage':overrides[r['id']]['stage'],'classification_override':True} if r['id'] in overrides else {}) for r in c.execute('SELECT frames.*, trains.name AS train_name FROM frames LEFT JOIN trains ON trains.id=frames.train_id WHERE frames.unregistered=0 ORDER BY observed DESC,path,image_index')]
     def frame_header(self,frame_id):
         with self.connect() as c:
             row=c.execute('SELECT id,raw FROM frames WHERE id=? AND unregistered=0',(frame_id,)).fetchone()

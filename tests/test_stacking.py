@@ -129,6 +129,40 @@ class StackingTests(unittest.TestCase):
                 self.stacks.prepare(self.lights, **wrong)
         self.assertIsNone(self.stacks.overview(self.lights)['set'])
 
+    def test_assigned_frames_come_first(self):
+        for n in range(3):
+            self.write('BIAS', f'mine{n}', np.full((HEIGHT, WIDTH), 250), n, EXPTIME=0, INSTRUME='Cam(USB2.0)', GAIN=None, OFFSET=None)
+            self.write('BIAS', f'gain{n}', np.full((HEIGHT, WIDTH), 250), n, EXPTIME=0, GAIN=200)
+        self.catalog.scan()
+        self.ids = {Path(f['path']).stem: f['id'] for f in self.catalog.frames()}
+        names = lambda cal: {o['name'][:-6]: o for o in cal['dark']['options']}
+        self.assertNotIn('mine', names(self.stacks.calibration(self.lights)))
+        for light in self.lights:
+            for parent in ('mine0', 'gain0'):
+                self.catalog.link(light, self.ids[parent], 'calibration')
+        cal = self.stacks.calibration(self.lights)
+        found = names(cal)
+        self.assertEqual({k for k, o in found.items() if o['assigned']}, {'mine', 'gain'})
+        self.assertEqual((found['mine']['count'], found['mine']['problem'], found['mine']['note']), (3, None, 'Different camera'))
+        self.assertIn('different gain', found['gain']['problem'])
+        self.assertEqual(cal['dark']['choice'], found['mine']['id'])
+        self.stacks.prepare(self.lights, cal['dark']['choice'], cal['flat']['choice'])
+        self.assertIsNone(self.until(self.stacks)['error'])
+        job = json.loads((Path(self.stacks.overview(self.lights)['set']['work'])/'job.json').read_text())['prepare']
+        self.assertEqual((len(job['dark']['files']), len(job['flatDark']['files'])), (3, 3))
+
+    def test_confirmed_camera_names_match(self):
+        for n in range(3):
+            self.write('BIAS', f'other{n}', np.full((HEIGHT, WIDTH), 250), n, EXPTIME=0, INSTRUME='Cam(USB2.0)')
+        self.catalog.scan()
+        found = lambda: {o['name'][:-6]: o for o in self.stacks.calibration(self.lights)['dark']['options']}
+        self.assertNotIn('other', found())
+        with self.catalog.connect() as c:
+            item = c.execute("INSERT INTO equipment_items(kind,name,specs) VALUES('camera','Cam','{}')").lastrowid
+            c.executemany('INSERT INTO equipment_aliases VALUES(?,?,?)', [('camera', 'Cam', item), ('camera', 'Cam(USB2.0)', item)])
+        self.assertIsNone(found()['other']['problem'])
+        self.assertIsNone(found()['other']['note'])
+
     def test_prepare_once_and_stack_selections(self):
         before = self.digest()
         ready = self.prepared()

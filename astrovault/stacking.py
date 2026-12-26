@@ -150,7 +150,7 @@ class Stacking:
         return self.levels[key]
 
     @staticmethod
-    def _sets(frames):
+    def _sets(frames, fewest=FEWEST):
         groups = {}
         for f in frames.values():
             if f['kind'] not in {'DARK', 'BIAS', 'FLAT', 'DARKFLAT'} or f['stage'] not in {'RAW', 'MASTER'} or not f['present'] or f['scan_error']:
@@ -161,7 +161,7 @@ class Stacking:
                 key = (f['kind'], f['night'], f['filter'] if f['kind'] == 'FLAT' else None, f['exposure'], f['camera'], f['gain'], f['offset'],
                        f['readmode'], f['binx'], f['width'], f['height'], str(Path(f['path']).parent))
             groups.setdefault(key, []).append(f)
-        return [sorted(g, key=lambda f: f['id']) for k, g in groups.items() if k[0] == 'master' or len(g) >= FEWEST]
+        return [sorted(g, key=lambda f: f['id']) for k, g in groups.items() if k[0] == 'master' or len(g) >= fewest]
 
     def _matching(self, light, sets, kinds, settings):
         """Compatible sets, the nearest in time first, masters before raw frames."""
@@ -176,6 +176,27 @@ class Stacking:
                     found.append((kinds.index(head['kind']), _days(head['night'], light['night']), head['stage'] != 'MASTER', head['id'], members))
         return [f[-1] for f in sorted(found, key=lambda f: f[:-1])]
 
+    def _assigned(self, lights, frames):
+        """Calibration frames that the user assigned to these lights: whole sets for raw frames."""
+        ids = {f['id'] for f in lights}
+        parents = {l['parent_id'] for l in self.catalog.links() if l['relation'] == 'calibration' and l['child_id'] in ids}
+        return [s for s in self._sets(frames, fewest=1) if any(f['id'] in parents for f in s)] if parents else []
+
+    @staticmethod
+    def _misfit(light, members, settings):
+        """(problem, note) for assigned frames. The user decides, except where the result would certainly be wrong."""
+        head = members[0]
+        _, _, conflicts = compatibility(light, {**head, 'kind': 'DARK'} if head['kind'] == 'DARKFLAT' else head, settings)
+        names = {'width': 'image size', 'height': 'image size', 'binx': 'binning', 'biny': 'binning', 'readmode': 'readout mode', 'train_id': 'optical train'}
+        said = lambda keys: ', '.join(dict.fromkeys(names.get(k, k) for k in conflicts if k in keys))
+        wrong = said({'width', 'height', 'binx', 'biny', 'gain', 'offset', 'exposure'})
+        if wrong:
+            return f'Assigned by you, but not usable for these lights: different {wrong}', None
+        if head['stage'] == 'RAW' and len(members) < FEWEST:
+            return f'Assigned by you, but at least {FEWEST} frames are needed', None
+        differs = said({'camera', 'readmode', 'temperature', 'filter', 'train_id', 'age'})
+        return None, f'Different {differs}'.replace('Different age', 'Taken long before or after the lights').replace(', age', ', and taken long before or after the lights') if differs else None
+
     @staticmethod
     def _describe(members, light, level, problem):
         head, days = members[0], _days(members[0]['night'], light['night'])
@@ -183,8 +204,9 @@ class Stacking:
                 'days': None if days == 10**6 else days, 'exposure': head['exposure'], 'name': Path(head['path']).name,
                 'folder': str(Path(head['path']).parent), 'level': level, 'problem': problem}
 
-    def _flat_dark(self, flat, sets, settings, level):
-        for members in self._matching(flat, sets, ('DARKFLAT', 'DARK', 'BIAS'), settings)[:6]:
+    def _flat_dark(self, flat, sets, settings, level, assigned=()):
+        own = [m for m in assigned if m[0]['kind'] in {'DARKFLAT', 'BIAS'} and not self._misfit(flat, m, settings)[0]]
+        for members in own+self._matching(flat, sets, ('DARKFLAT', 'DARK', 'BIAS'), settings)[:6]:
             try:
                 if self._level(members[0]) < level*.7:
                     return members
@@ -194,6 +216,8 @@ class Stacking:
 
     def _calibration(self, lights, frames):
         settings, light, sets = self.catalog.settings(), lights[0], self._sets(frames)
+        assigned = self._assigned(lights, frames)
+        yours = {m[0]['id'] for m in assigned}
         rated = self._rated([f['id'] for f in lights])
         if not rated:
             raise ValueError('Measure the lights first')
@@ -201,7 +225,7 @@ class Stacking:
 
         def dark(members):
             head = members[0]
-            if head['kind'] == 'DARK' and head['exposure'] is None or head['stage'] == 'RAW' and any(head[k] is None and light[k] is not None for k in ('gain', 'offset')):
+            if head['id'] not in yours and (head['kind'] == 'DARK' and head['exposure'] is None or head['stage'] == 'RAW' and any(head[k] is None and light[k] is not None for k in ('gain', 'offset'))):
                 return None, 'Its files do not record the exposure, gain and offset, so it cannot be checked', None
             level = self._level(members[0])
             return level, f'Its level ({level:,.0f}) is above the sky of your lights ({sky:,.0f}), so it was taken with other camera settings' if level > sky else None, None
@@ -212,22 +236,27 @@ class Stacking:
                 return level, None if level > 0 else 'It is empty', None
             if level > 62000:
                 return level, 'It is overexposed', None
-            helper = self._flat_dark(members[0], sets, settings, level)
+            helper = self._flat_dark(members[0], sets, settings, level, assigned)
             return level, None if helper else 'No matching flat darks or bias frames were found for these raw flats', helper
 
         def judge(members, check):
+            mine = members[0]['id'] in yours
+            wrong, note = self._misfit(light, members, settings) if mine else (None, None)
             try:
-                level, problem, helper = check(members)
+                level, problem, helper = (None, wrong, None) if wrong else check(members)
             except (ValueError, OSError) as error:
                 level, problem, helper = None, str(error), None
-            return {'members': members, 'helper': helper, 'info': self._describe(members, light, level, problem)}
+            return {'members': members, 'helper': helper, 'info': {**self._describe(members, light, level, problem), 'assigned': mine, 'note': note}}
 
         darks = self._matching(light, sets, ('DARK', 'BIAS'), settings)
         # Both kinds stay visible, even if there are many darks.
         darks = [m for m in darks if m[0]['kind'] == 'DARK'][:8]+[m for m in darks if m[0]['kind'] == 'BIAS'][:6]
+        flats = self._matching(light, sets, ('FLAT',), settings)[:10]
+        # What the user assigned comes first, also where the headers do not agree. A dark tells more than a bias.
+        first = lambda kinds, others: sorted((m for m in assigned if m[0]['kind'] in kinds), key=lambda m: (kinds.index(m[0]['kind']), m[0]['stage'] != 'MASTER', m[0]['id']))+[m for m in others if m[0]['id'] not in yours]
         with ThreadPoolExecutor(4) as pool:
-            return {'dark': list(pool.map(lambda m: judge(m, dark), darks)),
-                    'flat': list(pool.map(lambda m: judge(m, flat), self._matching(light, sets, ('FLAT',), settings)[:10]))}
+            return {'dark': list(pool.map(lambda m: judge(m, dark), first(('DARK', 'BIAS'), darks))),
+                    'flat': list(pool.map(lambda m: judge(m, flat), first(('FLAT',), flats)))}
 
     def calibration(self, ids):
         """The calibration frames that fit, with a recommendation for each kind."""
