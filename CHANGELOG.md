@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Meridian flips** in the image statistics: a dashed vertical line in every time series marks when the mount changed sides, taken from the pier side in the image headers. Point at it for the time.
+
 ## 0.16.0
 
 - **Best stack**, a new page for one session at a time. As a first step it measures the raw lights and the finished stacks from the pixels: sky background, gradient, noise, star width (FWHM), eccentricity and number of stars, plus the **transparency** of each light, which compares the brightness of the same stars between frames and so reveals clouds and haze. The measurement runs in the background, can be stopped, and is stored in the catalog. Image files and the values recorded by capture software stay unchanged. Image details show the measured values too.

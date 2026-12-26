@@ -132,6 +132,8 @@ Search and date filters narrow the available choices; they do not remove existin
 
 The filter and optical-train controls affect the plotted frames, range summaries and exposure bars together. Time-series dots represent available measurements at UTC acquisition times and are colored by filter/train combination. Dots are not connected across nights. Distributions pool the currently selected frames; use the filters for instrument/filter-specific comparisons. Units are imported when explicitly supplied (for example `FWHM Unit=Pixels` or `Arcseconds`, or `FWHMPixels`). Otherwise HFR/FWHM/guiding RMS are labeled **as recorded**. Distinct units are plotted and summarized separately, with no implicit conversion. Sensor temperature remains in °C, eccentricity dimensionless and star counts in counts.
 
+A dashed vertical line in the time series marks a **meridian flip**: the mount changed the side of the pier (`PIERSIDE` in the header, written by N.I.N.A. and others) between two lights of the same target and night. The line stands in the middle of that gap, whichever filter is selected; point at it for the times. Without `PIERSIDE` no line is shown.
+
 Missing measurements are omitted with an explicit measured/selected-frame count. Integration bars sum known raw-light exposures only; missing exposures are flagged. Processing outputs never add acquisition time. Timelines show at most 2,000 sampled points per metric, while summaries and histograms use all valid selected values. No missing HFR, seeing, guiding or weather measurements are calculated from pixels in this version.
 
 ## Large-image previews

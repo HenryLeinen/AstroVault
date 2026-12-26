@@ -59,6 +59,12 @@ class CatalogTests(unittest.TestCase):
         fits(self.images/'a.fits',**{'DATE-OBS':'2026-10-31T02:00:00Z'})
         self.cat.scan();self.cat.configure({'night_boundary_hour':0});self.cat.scan()
         self.assertEqual(self.cat.frames()[0]['night'],'2026-10-31')
+    def test_pier_side_of_lights(self):
+        for name,side in (('a','East'),('b','pierWest'),('c','Unknown'),('d',None)):
+            fits(self.images/f'pier-{name}.fits',IMAGETYP='LIGHT',OBJECT='M31',**({'PIERSIDE':side} if side else {}))
+        fits(self.images/'pier-dark.fits',IMAGETYP='DARK',PIERSIDE='East')
+        self.cat.scan()
+        self.assertEqual({Path(f['path']).stem:f.get('pier_side') for f in self.cat.snapshot()['frames'] if 'pier-' in f['path']},{'pier-a':'E','pier-b':'W','pier-c':None,'pier-d':None,'pier-dark':None})
     def test_menu_is_saved_and_checked(self):
         import re
         from astrovault.catalog import MENU

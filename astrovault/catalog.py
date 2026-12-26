@@ -882,6 +882,12 @@ class Catalog:
                                         'own_separation':round(separation(r['position'],references[r['target']]),3)}
     def processing_records(self):
         with self.connect() as c:return [dict(r)|{'reviewed_ids':json.loads(r['reviewed_ids']),'input_ids':json.loads(r['input_ids'])} for r in c.execute('SELECT * FROM session_processing')]
+    def _pier_sides(self):
+        """'E' or 'W' for raw lights whose capture program recorded the side of the mount; it changes at the meridian flip."""
+        with self.connect() as c:
+            rows=c.execute("SELECT id,json_extract(raw,'$.PIERSIDE') FROM frames WHERE unregistered=0 AND json_extract(raw,'$.PIERSIDE') IS NOT NULL").fetchall()
+        sides={i:str(v).strip().lower().removeprefix('pier') for i,v in rows}
+        return {i:v[0].upper() for i,v in sides.items() if v in {'e','w','east','west'}}
     def _trails(self):
         """The trail rating of every light that was searched and has not changed since."""
         from . import measure,trails
@@ -906,8 +912,9 @@ class Catalog:
             return value
     def _build_snapshot(self):
         rows=self.frames()
-        settings=self.settings();trail=self._trails()
+        settings=self.settings();trail=self._trails();pier=self._pier_sides()
         for r in rows:
+            if r['id'] in pier and r['kind']=='LIGHT' and r['stage']=='RAW':r['pier_side']=pier[r['id']]
             if trail.get(r['id']) is not None and r['kind']=='LIGHT' and r['stage']=='RAW':
                 r['trail']=trail[r['id']];r['metric_meta']['trail']={'unit':TRAIL_UNIT,'source':'Measured by AstroVault'}
             r['position']={'ra':r['ra'],'dec':r['dec'],'source':r['coordinate_source']} if r['ra'] is not None and r['dec'] is not None else None

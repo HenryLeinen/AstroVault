@@ -35,3 +35,13 @@ for(const [kind,names] of Object.entries(kinds))for(const name of names)assert.e
 const twoTrains=charts.scatter([fixture(1,{hfr:2}),fixture(2,{hfr:3,train_id:2,train_name:'Setup B'}),fixture(3,{hfr:3,filter:'R'})],'hfr');
 assert.equal((twoTrains.match(/stroke="var\(--filter-ha\)"/g)||[]).length,1);assert.match(twoTrains,/fill="var\(--filter-r\)"/);
 assert.match(charts.bars(buckets,'Exposure',charts.filterColor),/background:var\(--filter-ha\).*background:var\(--filter-r\)/s);
+
+const night={night:'2026-10-30',target:'M 1',camera:'C'},run=[fixture(1,{...night,hfr:2,pier_side:'W'}),fixture(3,{...night,hfr:2,filter:'R',pier_side:'W',exposure:60}),fixture(8,{...night,hfr:2,pier_side:'E'})];
+const [flip,...more]=charts.flips([run[2],run[0],run[1]]);assert.equal(more.length,0);
+assert.deepEqual([flip.from,flip.to].map(t=>new Date(t).toISOString().slice(11,16)),['22:04','22:08']);assert.deepEqual(flip.sides,['W','E']);
+// Another target, night or setup, and lights without a side, are no flip.
+for(const other of [{target:'M 2'},{night:'2026-10-31'},{train_id:2},{camera:'D'},{pier_side:undefined},{observed:null}])assert.deepEqual(charts.flips([run[0],{...run[2],...other}]),[]);
+assert.match(charts.scatter(run,'hfr','timeline',{flips:[flip]}),/class="flip-line"[^]*Meridian flip<\/text>/);
+assert.doesNotMatch(charts.scatter(run.slice(0,2),'hfr','timeline',{flips:[flip]}),/flip-line/);
+assert.doesNotMatch(charts.scatter(run,'hfr','distribution',{flips:[flip]}),/flip-line/);
+assert.doesNotMatch(charts.scatter(run,'hfr','timeline',{flips:[{...flip,target:'<u>'}]}),/<u>/);
