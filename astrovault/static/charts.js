@@ -3,7 +3,7 @@
 'use strict';
 const METRICS={hfr:{label:'HFR',unit:'as recorded'},guiding_rms:{label:'Guiding RMS',unit:'as recorded'},temperature:{label:'Sensor temperature',unit:'°C'},fwhm:{label:'FWHM',unit:'as recorded'},eccentricity:{label:'Eccentricity',unit:'dimensionless'},stars:{label:'Detected stars',unit:'count'}};
 // Measured from the pixels on the Best stack page; recorded metrics above come from headers and exports.
-const MEASURED={transparency:{label:'Transparency',unit:'1 = clearest'},noise:{label:'Sky noise',unit:'16-bit levels'},background:{label:'Sky background',unit:'16-bit levels'},gradient:{label:'Background gradient',unit:'16-bit levels'},flux:{label:'Star flux (median)',unit:'16-bit levels'}};
+const MEASURED={transparency:{label:'Transparency',unit:'1 = clearest'},noise:{label:'Sky noise',unit:'16-bit levels'},background:{label:'Sky background',unit:'16-bit levels'},gradient:{label:'Background gradient',unit:'16-bit levels'},trail:{label:'Trails',unit:'0–10'},flux:{label:'Star flux (median)',unit:'16-bit levels'}};
 const ALL={...METRICS,...MEASURED},label=key=>ALL[key].label;
 const COLORS=Array.from({length:8},(_,i)=>'var(--series-'+(i+1)+')');
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

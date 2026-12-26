@@ -5,7 +5,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import measure
+from . import measure, trails
 
 WORKERS = 4
 PIXELS = 110_000_000      # pixels decoded at the same time, which keeps the job within about 4 GB of memory
@@ -63,7 +63,9 @@ class Measurements:
         for r in rows:
             if not r['current']:
                 continue
-            result[r['id']] = json.loads(r['m_data'])
+            result[r['id']] = data = json.loads(r['m_data'])
+            if data.pop('trail_revision', None) != trails.REVISION:
+                data.pop('trail', None), data.pop('trails', None)
             if r['stage'] == 'RAW' and 'error' not in result[r['id']]:
                 groups.setdefault(group(r), {})[r['id']] = r
         # Matching stars takes a moment, so it waits until all frames are there.
@@ -73,6 +75,19 @@ class Measurements:
                     for i, found in self._transparency(members).items():
                         result[i]['transparency'], result[i]['matched_stars'] = found['value'], found['pairs']
         return {'frames': {str(k): v for k, v in result.items()}}
+
+    def trails(self, ids):
+        """The trails and stars of those lights that were searched for trails."""
+        return {r['id']: {'id': r['id'], 'trails': json.loads(r['m_data']).get('trails') or [], 'stars': json.loads(r['m_stars']), 'height': json.loads(r['m_data'])['height']}
+                for r in self._rows(ids) if r['current'] and self._searched(r) and 'error' not in json.loads(r['m_data'])}
+
+    @staticmethod
+    def _searched(row):
+        """Whether trails need no search any more. Stacks are checked on their own, unreadable images never."""
+        if row['stage'] != 'RAW':
+            return True
+        data = json.loads(row['m_data'])
+        return 'error' in data or data.get('trail_revision') == trails.REVISION
 
     def _transparency(self, members):
         key = tuple(sorted((i, r['m_mtime'], r['m_size']) for i, r in members.items()))
@@ -102,7 +117,7 @@ class Measurements:
             rows = self._rows(ids)
             if any(not measurable(r) for r in rows):
                 raise ValueError('Only raw lights and stacked lights can be measured')
-            waiting = [r for r in rows if again or not r['current']]
+            waiting = [r for r in rows if again or not r['current'] or not self._searched(r)]
             self.stop.clear()
             self.job = {'running': bool(waiting), 'total': len(waiting), 'done': 0, 'failed': 0, 'errors': [], 'started': time.time(), 'cancelled': False, 'error': None}
             if waiting:
@@ -122,7 +137,15 @@ class Measurements:
                 raise OSError('The file cannot be reached. Is its disk connected?')
             if not any(source.is_relative_to(root) for root in roots):
                 raise OSError('The file is outside the registered archive folders')
-            data, stars = measure.measure(*measure.load(source, row['image_index']))
+            pixels, pattern = measure.load(source, row['image_index'])
+            data, stars = measure.measure(pixels, pattern)
+            if row['stage'] == 'RAW':
+                try:
+                    found = trails.detect(pixels, pattern)
+                    data.update(trail=trails.level(found), trails=found)
+                except ValueError:
+                    data['trail'] = None
+                data['trail_revision'] = trails.REVISION
             return data, stars
         finally:
             with self.room:

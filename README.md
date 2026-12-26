@@ -465,9 +465,19 @@ Every test stack is measured as soon as it is finished, and the result is stored
 - **SNR** is the brightness of the stars divided by the noise of the sky, relative to the stack of all lights. **FWHM** and **eccentricity** describe the stars, and **Quality score** combines them with the formula of the prediction. **Predicted** stands beside it, so you see how good the prediction was.
 - Brightness and width are compared on the same stars in both stacks; a stack of fewer lights shows fewer faint stars, which would distort an average. Noise is measured in blocks of 2×2 pixels, because registration smooths single pixels by varying amounts.
 - Stacks within 3 % share a place. The goal changes the score, so it can change the order.
-- Satellite trails and gradients are not judged. Look at the stacks before you decide.
+- Trails and gradients do not change the score. Trails have their own column, described below; look at the stacks before you decide.
 
 As a check, 11 stacks of M 108 (37 luminance lights) and 10 of M 96 (15 color lights) were made from very different selections: sharpest, haziest, random halves. Measured and predicted scores agreed within 5 % for nearly all of them. A stack of only 5 lights was 13 % worse than predicted. The left and right halves of an image gave the same score within about 1–2 % for sensible selections.
+
+#### Satellite and airplane trails
+
+AstroVault adds up the brightness along every straight line of a light, which reveals trails that are too faint for single pixels. It happens together with the other measurements; for lights measured before, select **Look for trails**. This takes about one second per light.
+
+- The **Trails** chart rates every light: 0 is none, 1–3 barely visible, 10 a bright airplane. Its limit can be dragged like the others. Open a light to see its trails marked in the preview.
+- Stacking removes most of a trail, because PixInsight rejects outlier pixels, so a light with a trail is often still worth keeping. Therefore AstroVault does not reject lights for their trails in its suggestion. Instead it looks in every finished test stack along each trail of its lights. **Trail left** names the lights whose trail can still be seen, and **Leave out** selects the same stack without them. **Faint trace** only shows up when the whole line is added up. **Clean** means nothing was found.
+- A line that belongs to no trail is mostly a reflection or a star spike that is in all lights.
+
+In 55 lights of M 108 and M 31 that were checked, 13 had trails and one more had long star streaks from a failed frame, which are reported as trails as well. Short trails (under about a fifth of the frame), curved trails, and lines exactly along the rows or columns of the sensor can be missed.
 
 ### Stacking proposal and AI assistant (v0.13.0)
 

@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
-from . import measure
+from . import measure, trails
 from .sessions import compatibility
 
 SCRIPT = Path(__file__).parent/'pixinsight'/'stack.js'
@@ -302,6 +302,11 @@ class Stacking:
     def _measured(result):
         return result.get('measured', {}).get('revision') == measure.REVISION
 
+    def _current(self, result, searched):
+        """Whether nothing can be added to the measurement, such as trails of lights that were searched later."""
+        done = result.get('measured', {})
+        return self._measured(result) and ('error' in done or done.get('trail_revision') == trails.REVISION and done['searched'] >= len(searched & set(result['ids'])))
+
     def _size(self, light, count, color):
         return int((light['width'] or 0)*(light['height'] or 0)*4*(3 if color else 1)*(count+8))
 
@@ -323,8 +328,9 @@ class Stacking:
             owned = self._owned(entry)
             found, everything = self._results(entry['id']), self._everything(entry)
             base = next((r for r in found if r['ids'] == everything and self._measured(r) and 'error' not in r['measured']), None)
+            searched = set(self.measurements.trails(ids))
             stacks = [{**{k: v for k, v in r.items() if k != 'measured'}, 'exists': Path(r['path']).is_file(), 'base': r['ids'] == everything,
-                       'measured': self._measured(r), 'problem': r.get('measured', {}).get('error'),
+                       'measured': self._measured(r), 'current': self._current(r, searched), 'trails': r.get('measured', {}).get('trails'), 'problem': r.get('measured', {}).get('error'),
                        'quality': measure.compare(r['measured'], base['measured']) if base and self._measured(r) and 'error' not in r['measured'] else None} for r in found]
             result['set'] = {'id': entry['id'], 'created': entry['created'], 'calibration': entry['calibration'], 'failed': entry.get('failed', []),
                              'lights': everything, 'work': entry['work'],
@@ -527,7 +533,7 @@ class Stacking:
         known = next((r for r in results if r['ids'] == ids and Path(r['path']).is_file()), None)
         based = any(r['ids'] == everything for r in results)
         if known and based:
-            return self.measure(set_id) if not self._measured(known) else {'running': False, 'stack': known['id'], 'known': True}
+            return self.measure(set_id) if not self._current(known, set(self.measurements.trails(ids))) else {'running': False, 'stack': known['id'], 'known': True}
         wanted = ([] if based or ids == everything else [(everything, 'All lights')])+([] if known else [(ids, 'All lights' if ids == everything else label[:80])])
         if not folder or not entry.get('ready') or any(not (folder/'registered'/f'{i}.xisf').is_file() for i in {i for w in wanted for i in w[0]}):
             raise ValueError('The registered lights are missing. Prepare them again.')
@@ -564,14 +570,18 @@ class Stacking:
 
     def _judge(self, entry):
         """Measures the stacks that are not measured yet."""
-        waiting = [r for r in self._results(entry['id']) if not self._measured(r) and Path(r['path']).is_file()]
+        lights = self.measurements.trails(entry['ids'])
+        waiting = [r for r in self._results(entry['id']) if not self._current(r, set(lights)) and Path(r['path']).is_file()]
         for done, result in enumerate(waiting):
             if self.stop.is_set():
                 raise ValueError('Stopped')
             with self.lock:
                 self.job.update(step='Measuring the stack' if len(waiting) == 1 else 'Measuring stacks', done=done, total=0 if len(waiting) == 1 else len(waiting))
             try:
-                found = measure.measure_stack(measure.load(result['path'])[0])
+                pixels = measure.load(result['path'])[0]
+                found = measure.measure_stack(pixels)
+                members = [lights[i] for i in result['ids'] if i in lights]
+                found.update(trails=trails.left_over(pixels, found['shapes'], members), searched=len(members), trail_revision=trails.REVISION)
             except ValueError as error:
                 found = {'error': str(error)}
             data = {k: v for k, v in result.items() if k not in {'id', 'created'}}

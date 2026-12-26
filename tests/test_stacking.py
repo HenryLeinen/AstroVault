@@ -17,6 +17,7 @@ try:
     import numpy as np
     from astropy.io import fits
     from test_measure import HEIGHT, WIDTH, sky, stars
+    from test_trails import streak
     READY = True
 except ImportError:
     READY = False
@@ -71,7 +72,8 @@ class StackingTests(unittest.TestCase):
         self.catalog.add_root(self.images)
         positions, fluxes = stars()
         for n, factor in enumerate((1, .5, 1, 1)):
-            self.write('LIGHT', f'light{n}', sky(positions, fluxes*factor, seed=n), n, FILTER='L')
+            image = sky(positions, fluxes*factor, seed=n)
+            self.write('LIGHT', f'light{n}', streak(image, (0, 100, 699, 420), 90) if n == 3 else image, n, FILTER='L')
         flat = np.full((HEIGHT, WIDTH), 20000)
         for n in range(3):
             self.write('DARK', f'dark{n}', flat*0+8192, n)                          # headers fit, the level does not
@@ -206,6 +208,29 @@ class StackingTests(unittest.TestCase):
         now = self.stacks.overview(self.lights)['set']['stacks']
         self.assertEqual({s['label'] for s in now}, {'You', 'All lights'})
         self.assertTrue(all(s['quality'] for s in now))
+
+    def test_trails_are_looked_for_in_the_stacks(self):
+        values, marked = self.measurements.values(self.lights)['frames'], self.ids['light3']
+        self.assertEqual([len(values[str(self.ids[f'light{n}'])]['trails']) for n in range(4)], [0, 0, 0, 1])
+        self.assertGreater(values[str(marked)]['trail'], 3)
+        ready = self.prepared()
+        self.stacks.stack(ready['id'], [i for i in self.lights if i != marked], 'You')
+        self.until(self.stacks)
+        mine, base = self.stacks.overview(self.lights)['set']['stacks']
+        self.assertEqual((mine['trails'], [t['light'] for t in base['trails']], base['current']), ([], [marked], True))
+        # Values of an older version stay; only the search for trails is made up for.
+        with patch.object(stacking.trails, 'REVISION', 99):
+            old = self.measurements.values(self.lights)['frames'][str(marked)]
+            self.assertNotIn('trail', old)
+            self.assertIn('fwhm', old)
+            now = self.stacks.overview(self.lights)['set']['stacks'][1]
+            self.assertEqual((now['current'], now['quality']['snr']), (False, 1))
+            self.assertEqual(self.measurements.start(self.lights)['total'], 4)
+            self.until(self.measurements)
+            self.assertEqual(self.measurements.start(self.lights)['total'], 0)
+            self.stacks.measure(ready['id'])
+            self.until(self.stacks)
+            self.assertTrue(all(s['current'] for s in self.stacks.overview(self.lights)['set']['stacks']))
 
     def test_a_stack_without_stars(self):
         ready = self.prepared()
