@@ -2,6 +2,8 @@
 
 The lights of one session and filter are calibrated and registered once. Every selection is then integrated from the same
 registered files with the same settings, so that two stacks differ only in their lights. Archive files are only read.
+
+Every stack is measured, and compared with the stack of all lights, which is made first.
 """
 import atexit
 import json
@@ -291,6 +293,15 @@ class Stacking:
             rows = c.execute('SELECT id,created,data FROM stack_results WHERE set_id=? ORDER BY created DESC', (set_id,)).fetchall()
         return [{'id': r['id'], 'created': r['created'], **json.loads(r['data'])} for r in rows]
 
+    @staticmethod
+    def _everything(entry):
+        """The lights of the stack that all others are compared with."""
+        return sorted(int(i) for i in entry['scales'] if int(i) not in entry.get('failed', []))
+
+    @staticmethod
+    def _measured(result):
+        return result.get('measured', {}).get('revision') == measure.REVISION
+
     def _size(self, light, count, color):
         return int((light['width'] or 0)*(light['height'] or 0)*4*(3 if color else 1)*(count+8))
 
@@ -310,9 +321,13 @@ class Stacking:
                   'needed': self._size(light, len(ids), self._color(light)), 'set': None, 'job': self.status()}
         if entry:
             owned = self._owned(entry)
-            stacks = [{**r, 'exists': Path(r['path']).is_file()} for r in self._results(entry['id'])]
+            found, everything = self._results(entry['id']), self._everything(entry)
+            base = next((r for r in found if r['ids'] == everything and self._measured(r) and 'error' not in r['measured']), None)
+            stacks = [{**{k: v for k, v in r.items() if k != 'measured'}, 'exists': Path(r['path']).is_file(), 'base': r['ids'] == everything,
+                       'measured': self._measured(r), 'problem': r.get('measured', {}).get('error'),
+                       'quality': measure.compare(r['measured'], base['measured']) if base and self._measured(r) and 'error' not in r['measured'] else None} for r in found]
             result['set'] = {'id': entry['id'], 'created': entry['created'], 'calibration': entry['calibration'], 'failed': entry.get('failed', []),
-                             'lights': [i for i in entry['scales'] if int(i) not in entry.get('failed', [])], 'work': entry['work'],
+                             'lights': everything, 'work': entry['work'],
                              'ready': bool(owned and entry.get('ready') and (owned/'registered').is_dir()), 'stacks': stacks}
         return result
 
@@ -335,11 +350,11 @@ class Stacking:
         self.stop.set()
         return self.status()
 
-    def _begin(self, kind, entry, work):
+    def _begin(self, kind, entry, work, pixinsight=True):
         """Call with the lock held."""
         if self.running():
             raise ValueError('PixInsight is already working for AstroVault. Wait for it, or stop it.')
-        if not executable():
+        if pixinsight and not executable():
             raise ValueError('PixInsight was not found on the computer running AstroVault. Set ASTROVAULT_PIXINSIGHT to its program file.')
         self.stop.clear()
         self.job = {'running': True, 'kind': kind, 'set': entry['id'], 'step': 'Starting PixInsight', 'done': 0, 'total': 0,
@@ -499,7 +514,7 @@ class Stacking:
                 raise ValueError(f'{Path(frames[int(i)]["path"]).name} has changed since the lights were prepared. Start over.')
 
     def stack(self, set_id, ids, label=''):
-        """Integrates a selection of the prepared lights. The same selection is never stacked twice."""
+        """Integrates and measures a selection of the prepared lights. The same selection is never stacked twice."""
         entry = self._stored(set_id)
         if not isinstance(ids, list) or any(type(i) is not int for i in ids) or not isinstance(label, str):
             raise ValueError('Choose the lights to stack')
@@ -508,14 +523,17 @@ class Stacking:
         if len(ids) < FEWEST:
             raise ValueError(f'At least {FEWEST} registered lights are needed')
         folder = self._owned(entry)
-        for old in self._results(entry['id']):
-            if old['ids'] == ids and Path(old['path']).is_file():
-                return {'running': False, 'stack': old['id'], 'known': True}
-        if not folder or not entry.get('ready') or any(not (folder/'registered'/f'{i}.xisf').is_file() for i in ids):
+        everything, results = self._everything(entry), self._results(entry['id'])
+        known = next((r for r in results if r['ids'] == ids and Path(r['path']).is_file()), None)
+        based = any(r['ids'] == everything for r in results)
+        if known and based:
+            return self.measure(set_id) if not self._measured(known) else {'running': False, 'stack': known['id'], 'known': True}
+        wanted = ([] if based or ids == everything else [(everything, 'All lights')])+([] if known else [(ids, 'All lights' if ids == everything else label[:80])])
+        if not folder or not entry.get('ready') or any(not (folder/'registered'/f'{i}.xisf').is_file() for i in {i for w in wanted for i in w[0]}):
             raise ValueError('The registered lights are missing. Prepare them again.')
-        identity, started = uuid.uuid4().hex[:12], time.time()
 
-        def work():
+        def make(ids, label):
+            identity, started = uuid.uuid4().hex[:12], time.time()
             (folder/'stacks').mkdir(exist_ok=True)
             path = folder/'stacks'/f'{identity}.xisf'
             top = max(entry['weights'][str(i)] for i in ids)
@@ -528,12 +546,43 @@ class Stacking:
                 path.unlink(missing_ok=True)
                 raise
             with self.catalog.connect() as c:
+                # A stack of the same lights whose file is gone is replaced.
+                c.executemany('DELETE FROM stack_results WHERE id=?', [(r['id'],) for r in self._results(entry['id']) if r['ids'] == ids])
                 c.execute('INSERT INTO stack_results VALUES(?,?,?,?)', (identity, entry['id'], time.time(), json.dumps(
-                    {'ids': ids, 'label': label[:80], 'path': str(path), 'seconds': time.time()-started, 'rejected': result['rejected']})))
+                    {'ids': ids, 'label': label, 'path': str(path), 'seconds': time.time()-started, 'rejected': result['rejected']})))
             return identity
+
+        def work():
+            made = known['id'] if known else None
+            for ids, label in wanted:
+                made = make(ids, label)
+                self._judge(entry)
+            return made
 
         with self.lock:
             return self._begin('stack', entry, work)
+
+    def _judge(self, entry):
+        """Measures the stacks that are not measured yet."""
+        waiting = [r for r in self._results(entry['id']) if not self._measured(r) and Path(r['path']).is_file()]
+        for done, result in enumerate(waiting):
+            if self.stop.is_set():
+                raise ValueError('Stopped')
+            with self.lock:
+                self.job.update(step='Measuring the stack' if len(waiting) == 1 else 'Measuring stacks', done=done, total=0 if len(waiting) == 1 else len(waiting))
+            try:
+                found = measure.measure_stack(measure.load(result['path'])[0])
+            except ValueError as error:
+                found = {'error': str(error)}
+            data = {k: v for k, v in result.items() if k not in {'id', 'created'}}
+            with self.catalog.connect() as c:
+                c.execute('UPDATE stack_results SET data=? WHERE id=?', (json.dumps({**data, 'measured': {**found, 'revision': measure.REVISION}}), result['id']))
+
+    def measure(self, set_id):
+        """Measures stacks that were made before, for example by an older version."""
+        entry = self._stored(set_id)
+        with self.lock:
+            return self._begin('stack', entry, lambda: self._judge(entry), pixinsight=False)
 
     def remove(self, set_id, what, stack=None):
         """what: 'working' keeps the stacks, 'stack' removes one of them, 'all' starts over."""
@@ -546,6 +595,8 @@ class Stacking:
                 found = next((r for r in self._results(entry['id']) if r['id'] == stack), None)
                 if not found:
                     raise ValueError('This stack does not exist any more')
+                if found['ids'] == self._everything(entry) and len(self._results(entry['id'])) > 1:
+                    raise ValueError('The other stacks are compared with the stack of all lights, so it is removed last')
                 if folder:
                     (folder/'stacks'/f'{found["id"]}.xisf').unlink(missing_ok=True)
                 with self.catalog.connect() as c:

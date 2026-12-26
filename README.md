@@ -442,7 +442,7 @@ Measuring runs in the background while you use other pages. It needs about 0.5 s
 Once the lights are measured, AstroVault predicts the stack of any selection. Lights with the same filter, exposure, gain and image size form one stack.
 
 - Drag the dashed line in a chart to reject lights beyond it. Arrow keys move a focused line (with Shift in larger steps), and a double-click removes the limit. Shift+click a dot, or use the checkboxes under **All values and single choices**, to keep or reject one light. Single choices win over limits.
-- **Effective exposure** is the time you would need with only your best lights for the same result. The **goal** decides how much star size counts: fully for fine detail, half for balanced, not at all for faint signal.
+- The **quality score** combines signal to noise and star shape: (star signal ÷ noise)² ÷ star area. All lights together are 100 %. The **goal** decides how much the star area counts: fully for fine detail, as its square root for balanced, not at all for faint signal. Signal to noise is squared because it then grows evenly with time: twice the exposure doubles the score. The minutes beside it tell how long you would need with only your best lights for the same result.
 - **Best possible result by number of lights** shows how the result changes as the least useful lights are removed; the shaded band marks selections within 3 % of the best, which are practically equal. **Effect of the … limit** shows the result for every position of the line you moved last.
 - **AstroVault** is its suggestion: the fewest lights that reach at least 99.5 % of the best prediction. Several files of the same exposure count once. Your saved stacking sets and your earlier stacks appear beside it if their lights are known from WBPP logs or assigned relationships. **Use** starts from that selection.
 
@@ -454,9 +454,20 @@ If PixInsight is installed on the computer running AstroVault, **Best stack** ca
 
 1. **Set up test stacks…** lists darks, bias frames and flats that fit the lights of the chosen filter, nearest in time first. Headers alone do not reveal every wrong set, so AstroVault also compares pixel levels: a dark that is brighter than the sky of your lights is refused, although its headers may match. Raw flats are calibrated with matching flat darks or bias frames.
 2. **Prepare** calibrates the lights, brings their stars to the same brightness and registers them on the sharpest clear light. This happens once per session and filter. Lights that cannot be registered are named and left out.
-3. **Stack your selection** or **Stack AstroVault's suggestion** integrates that selection. All stacks use the same registered files, the weights of the prediction and the same settings, so they differ only in their lights. A selection that was stacked before is not stacked again.
+3. **Stack your selection** or **Stack AstroVault's suggestion** integrates that selection. All stacks use the same registered files, the weights of the prediction and the same settings, so they differ only in their lights. A selection that was stacked before is not stacked again. The first time, the stack of all lights is made as well, because the others are compared with it.
 
 As an example, 37 lights of 8 megapixels took 25 seconds to prepare and about 7 seconds per stack. The **working folder** needs about 4 bytes per pixel, light and color channel, 1.5 GB in this example; the space is checked first. It must be outside the archive folders. **Remove working files** keeps the stacks, **Start over** deletes both. Archive files are only read. If PixInsight is installed in an unusual place, set `ASTROVAULT_PIXINSIGHT` to its program file. Tested with PixInsight 1.9.6 on Linux.
+
+#### Leaderboard: measured, not predicted
+
+Every test stack is measured as soon as it is finished, and the result is stored in the catalog. The leaderboard ranks the stacks of one session and filter and tells whether you beat AstroVault's suggestion.
+
+- **SNR** is the brightness of the stars divided by the noise of the sky, relative to the stack of all lights. **FWHM** and **eccentricity** describe the stars, and **Quality score** combines them with the formula of the prediction. **Predicted** stands beside it, so you see how good the prediction was.
+- Brightness and width are compared on the same stars in both stacks; a stack of fewer lights shows fewer faint stars, which would distort an average. Noise is measured in blocks of 2×2 pixels, because registration smooths single pixels by varying amounts.
+- Stacks within 3 % share a place. The goal changes the score, so it can change the order.
+- Satellite trails and gradients are not judged. Look at the stacks before you decide.
+
+As a check, 11 stacks of M 108 (37 luminance lights) and 10 of M 96 (15 color lights) were made from very different selections: sharpest, haziest, random halves. Measured and predicted scores agreed within 5 % for nearly all of them. A stack of only 5 lights was 13 % worse than predicted. The left and right halves of an image gave the same score within about 1–2 % for sensible selections.
 
 ### Stacking proposal and AI assistant (v0.13.0)
 

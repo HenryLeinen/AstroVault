@@ -94,6 +94,24 @@ class MeasureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             measure.measure(np.zeros((HEIGHT, WIDTH), dtype=np.float32))
 
+    def test_stacks_are_compared_by_the_same_stars(self):
+        positions, fluxes = stars()
+        base = measure.measure_stack(sky(positions, fluxes, noise=5))
+        same = measure.compare(base, base)
+        self.assertEqual((same['snr'], same['size']), (1, 1))
+        # 20 % brighter, twice the noise, 25 % wider, and less empty border: SNR 0.6, star area 1.56.
+        other = sky(positions, fluxes*1.2, sigma=(2.25, 2.25), noise=10, seed=2)
+        other[:20] = 0
+        found = measure.compare(measure.measure_stack(other), base)
+        self.assertAlmostEqual(found['snr'], .6, delta=.02)
+        self.assertAlmostEqual(found['size'], 1.5625, delta=.04)
+        self.assertAlmostEqual(found['fwhm'], base['fwhm']*1.25, delta=.08)
+        # Smoothing of single pixels, as registration does it, must not pass for a better stack.
+        moved = sky(positions, fluxes, noise=5, seed=3)
+        moved = (moved+np.roll(moved, 1, axis=1))/2
+        self.assertLess(measure.compare(measure.measure_stack(moved), base)['snr'], 1.25)
+        self.assertIsNone(measure.compare({**base, 'shapes': base['shapes'][:5]}, base))
+
     def test_bayer_images_use_the_green_pixels(self):
         positions, fluxes = stars()
         image = sky(positions, fluxes, (2.2, 2.2))

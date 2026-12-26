@@ -31,6 +31,10 @@ assert.deepEqual(B.copies([{id:5,path:'/b/x',observed:'t1',camera:'c'},{id:6,pat
 const rows=[light(1,{fwhm:4}),light(2,{fwhm:6}),light(3,{fwhm:null}),light(4,{transparency:.5})];
 assert.deepEqual([...B.select(rows,{fwhm:4,transparency:.8})],[1,3]);assert.deepEqual([...B.select(rows,{fwhm:4},{1:false,2:true})],[2,3,4]);
 const s=B.sweep(B.prepare(trailed),trailed,{},{},'fwhm','detail');assert.deepEqual(s.map(p=>[p.value,p.count]),[[4,16],[9,20]]);assert.ok(s[0].effective>s[1].effective);
+// Measured scores use the same formula; close results share a place, unmeasured stacks come last.
+const q=(snr,size=1)=>({quality:{snr,size}});near(B.measured(q(.9,.81).quality,'detail'),1,1e-9);near(B.measured(q(.9,.81).quality,'balanced'),.9,1e-9);near(B.measured(q(.9,.81).quality,'faint'),.81,1e-9);
+assert.equal(B.measured(null,'faint'),null);
+assert.deepEqual(B.rank([{id:1,quality:null},{id:2,...q(1)},{id:3,...q(.99)},{id:4,...q(.9)}],'faint').map(s=>[s.id,s.place]),[[2,1],[3,1],[4,3],[1,null]]);
 // Large sessions stay quick enough to follow a dragged line.
 const many=Array.from({length:400},(_,i)=>light(i,{transparency:.5+.5*random(),noise:20+20*random(),fwhm:3+4*random()})),t=Date.now(),big=B.prepare(many);B.optimize(big,'balanced');assert.ok(Date.now()-t<3000,'optimize took '+(Date.now()-t)+' ms');console.log('400 lights: '+(Date.now()-t)+' ms');
 console.log('best model ok');

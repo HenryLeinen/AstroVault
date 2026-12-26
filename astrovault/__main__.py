@@ -264,6 +264,7 @@ def make_handler(catalog, allowed_hosts=()):
                 elif path=='/api/stacking-folder': value=stacking.set_folder(data.get('path'))
                 elif path=='/api/stacking-prepare': value=stacking.prepare(data.get('ids'),data.get('dark'),data.get('flat'))
                 elif path=='/api/stacking-stack': value=stacking.stack(data.get('set'),data.get('ids'),data.get('label',''))
+                elif path=='/api/stacking-measure': value=stacking.measure(data.get('set'))
                 elif path=='/api/stacking-cancel': value=stacking.cancel()
                 elif path=='/api/stacking-remove': value=stacking.remove(data.get('set'),data.get('what'),data.get('stack'))
                 elif path=='/api/measure':

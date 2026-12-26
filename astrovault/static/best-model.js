@@ -51,6 +51,11 @@ function optimize(model,goal){
  for(let round=0;round<3;round++){let improved=false;for(const l of model.lights){const next=new Set(chosen);if(!next.delete(l.id))next.add(l.id);if(!next.size)continue;const value=predict(model,model.lights.filter(x=>next.has(x.id)),goal,start).effective;if(value>best.effective*(1+1e-9)){best={count:next.size,effective:value,ids:[...next]};chosen=next;improved=true;}}if(!improved)break;}
  const same=path.findIndex(p=>p.count===best.count);if(same>=0&&path[same].effective<best.effective)path[same]=best;
  path.reverse();return {path,best,choice:path.find(p=>p.effective>=best.effective*ENOUGH)||best};}
+/** The measured score of a stack relative to the stack of all lights, with the same formula as the prediction. */
+const measured=(quality,goal)=>quality?quality.snr**2/quality.size**GOALS[goal].size:null;
+/** Measured stacks from best to worst. Those within DRAW of the best one share its place, and so on. */
+function rank(stacks,goal){const list=stacks.map(s=>({...s,score:measured(s.quality,goal)})).sort((a,b)=>(b.score??-1)-(a.score??-1));let lead=null,place=0;
+ list.forEach((s,i)=>{if(s.score===null){s.place=null;return;}if(lead===null||s.score<lead*(1-DRAW)){lead=s.score;place=i+1;}s.place=place;});return list;}
 /** Files of the same exposure add no light: {copy id: id of the one that counts}. */
 function copies(rows){const first=new Map(),result={};for(const r of [...rows].sort((a,b)=>String(a.path).localeCompare(String(b.path))||a.id-b.id)){if(!r.observed)continue;const key=JSON.stringify([r.observed,r.camera]);if(first.has(key))result[r.id]=first.get(key);else first.set(key,r.id);}return result;}
 /** Metrics for which more is better reject below their limit, the others above it. */
@@ -64,5 +69,5 @@ function sweep(model,rows,limits,choices,metric,goal){
  for(const value of values){const ids=select(rows,{...limits,[metric]:value},choices),key=[...ids].join();if(key===before?.key){result.push({...before,value});continue;}
   before={key,count:ids.size,effective:predict(model,model.lights.filter(l=>ids.has(l.id)),goal).effective};result.push({...before,value});}
  return result.map(({value,count,effective})=>({value,count,effective}));}
-const api={GOALS,DRAW,MORE,copies,prepare,predict,optimize,select,sweep,passes};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.AstroBest=api;
+const api={GOALS,DRAW,MORE,measured,rank,copies,prepare,predict,optimize,select,sweep,passes};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.AstroBest=api;
 })(typeof window!=='undefined'?window:this);

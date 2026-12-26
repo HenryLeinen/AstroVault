@@ -22,6 +22,7 @@ TILE_STEP = 3             # every third pixel is plenty for a tile's level; odd,
 MAX_STARS = 800           # brightest stars whose shape is measured
 WIDE = 8.0                # stars wider than this are measured at half size, so that they fit the cutouts
 KEPT_STARS = 300          # stars stored for matching between frames
+CLEAR = 15                # signal of the stars that are good enough for widths
 MIN_STARS = 8             # fewer stars give no reliable FWHM or eccentricity
 METRICS = ('background', 'gradient', 'noise', 'stars', 'fwhm', 'eccentricity', 'flux')
 
@@ -258,6 +259,49 @@ def _shapes(plane, y, x, noise, ceiling):
 
 def measure(data, pattern=''):
     """Measure an image that ``load`` returned. Returns (metrics, stars)."""
+    result, stars = _measure(data, pattern)
+    kept = [[round(float(stars['x'][i]), 2), round(float(stars['y'][i]), 2), round(float(stars['flux'][i]), 1)] for i in range(min(KEPT_STARS, len(stars['x'])))]
+    return result, kept
+
+
+def measure_stack(data):
+    """What ``compare`` needs of a stack: the metrics, its noise and the shapes of its clear stars."""
+    import numpy as np
+    result, stars = _measure(data, '')
+    # Registration smooths neighboring pixels, by a different amount for every frame. In blocks of 2×2 that hardly matters.
+    height, width = data.shape[0]//2*2, data.shape[1]//2*2
+    blocks = data[:height, :width]
+    blocks = np.where(blocks == 0, np.nan, blocks).reshape(height//2, 2, width//2, 2).mean(axis=(1, 3))
+    result['block_noise'] = float(np.nanpercentile(_tiles(blocks, TILE//2)[1], 40))
+    clear = np.flatnonzero(stars['signal'] > CLEAR)
+    return {**result, 'shapes': [[round(float(stars[k][i]), 4) for k in ('x', 'y', 'flux', 'fwhm', 'eccentricity')] for i in clear]}
+
+
+def compare(stack, base):
+    """A stack relative to another one made from the same registered frames, judged by the stars that both show.
+
+    Fewer lights show fewer faint stars, so averages over all stars would compare different stars.
+    """
+    import numpy as np
+    if len(stack['shapes']) < MIN_STARS or len(base['shapes']) < MIN_STARS:
+        return None
+    ours, theirs = np.array(stack['shapes']), np.array(base['shapes'])
+    distance = np.hypot(ours[:, None, 0]-theirs[None, :, 0], ours[:, None, 1]-theirs[None, :, 1])
+    nearest, back, own = distance.argmin(axis=1), distance.argmin(axis=0), np.arange(len(ours))
+    same = (distance[own, nearest] < 2) & (back[nearest] == own)
+    if same.sum() < MIN_STARS:
+        return None
+    ours, theirs = ours[same], theirs[nearest[same]]
+
+    def size(s):
+        ratio = np.sqrt(np.maximum(1-s[:, 4]**2, 1e-4))
+        return s[:, 3]**2*(1/ratio+ratio)/2  # mean squared width: elongation counts, whatever its direction
+    flux = float(np.median(ours[:, 2]/theirs[:, 2]))
+    return {'snr': flux*base['block_noise']/stack['block_noise'], 'size': float(np.median(size(ours)/size(theirs))),
+            'fwhm': base['fwhm']*float(np.median(ours[:, 3]/theirs[:, 3])), 'eccentricity': stack['eccentricity'], 'stars': int(same.sum())}
+
+
+def _measure(data, pattern):
     import numpy as np
     plane, samples = channel(data, pattern)
     means, scatter, top, left = _tiles(plane, TILE, TILE_STEP)
@@ -294,13 +338,12 @@ def measure(data, pattern=''):
         count, stars = _stars(half, spread, ceiling)
         stars.update(x=stars['x']*2+0.5, y=stars['y']*2+0.5, flux=stars['flux']*4, fwhm=stars['fwhm']*2)
     result['stars'] = count
-    good = stars['signal'] > 15
+    good = stars['signal'] > CLEAR
     if good.sum() < MIN_STARS:
         good = np.ones(len(good), dtype=bool)
     if good.sum() >= MIN_STARS:
         result.update({k: float(np.median(stars[k][good])) for k in ('fwhm', 'eccentricity', 'flux')})
-    kept = [[round(float(stars['x'][i]), 2), round(float(stars['y'][i]), 2), round(float(stars['flux'][i]), 1)] for i in range(min(KEPT_STARS, len(good)))]
-    return result, kept
+    return result, stars
 
 
 def _stars(flat, noise, ceiling):

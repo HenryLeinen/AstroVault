@@ -23,7 +23,7 @@ except ImportError:
 
 # Stands in for PixInsight: reads the job and writes the files and reports that the real script would write.
 FAKE = '''#!%s
-import json, os, pathlib, sys, time
+import json, os, pathlib, shutil, sys, time
 script, job = next(a for a in sys.argv if a.startswith('-r='))[3:].split(',')
 job = json.loads(pathlib.Path(job).read_text()); work = pathlib.Path(job['work']); mode = os.environ.get('FAKE_MODE')
 state = {'step': 'Working', 'done': 0, 'total': 1, 'finished': False, 'error': None, 'result': {}}
@@ -38,10 +38,17 @@ if 'prepare' in job:
     (work/'registered').mkdir(exist_ok=True); lights = job['prepare']['lights']
     for l in lights:
         assert os.path.getsize(l['file']) > 0
-        if not (mode == 'unregistered' and l is lights[-1]): (work/'registered'/('%%d.xisf' %% l['id'])).write_text('x')
+        if not (mode == 'unregistered' and l is lights[-1]): shutil.copyfile(l['file'], work/'registered'/('%%d.xisf' %% l['id']))
     state['result']['failed'] = [lights[-1]['id']] if mode == 'unregistered' else []
 else:
-    pathlib.Path(job['stack']['output']).write_text('stack'); state['result']['rejected'] = [0.01, 0.02]
+    import numpy as np
+    from astropy.io import fits
+    from xisf import XISF
+    if mode == 'starless': image = np.random.default_rng(1).normal(1000, 5, (600, 800))
+    else:
+        lights = job['stack']['lights']; total = sum(l['weight'] for l in lights)
+        image = sum(fits.getdata(work/'registered'/('%%d.xisf' %% l['id'])).astype(float)*l['weight'] for l in lights)/total
+    XISF.write(job['stack']['output'], (image/65535).astype('float32')[..., None]); state['result']['rejected'] = [0.01, 0.02]
 state['finished'] = True; report()
 ''' % sys.executable
 
@@ -140,13 +147,73 @@ class StackingTests(unittest.TestCase):
         again = self.stacks.stack(ready['id'], self.lights[::-1], 'Again')
         self.assertEqual((again['stack'], again['running']), (stack, False))
         found = self.stacks.overview(self.lights)['set']['stacks']
-        self.assertEqual([(s['label'], s['ids'], s['exists']) for s in found], [('All', self.lights, True)])
+        self.assertEqual([(s['label'], s['ids'], s['exists'], s['base']) for s in found], [('All lights', self.lights, True, True)])
         with self.assertRaises(ValueError):
             self.stacks.stack(ready['id'], self.lights[:2])
         self.assertEqual(before, self.digest())
         # Other calibration frames would make the stacks incomparable.
         with self.assertRaisesRegex(ValueError, 'Start over'):
             self.stacks.prepare(self.lights, None, None)
+
+    def test_stacks_are_measured_against_all_lights(self):
+        ready = self.prepared()
+        good = [i for i in self.lights if i != self.ids['light1']]
+        # The stack of all lights is made first, without asking for it.
+        self.stacks.stack(ready['id'], good, 'You')
+        job = self.until(self.stacks)
+        self.assertIsNone(job['error'])
+        mine, base = self.stacks.overview(self.lights)['set']['stacks']
+        self.assertEqual((mine['id'], mine['label'], mine['base'], base['label'], base['base']), (job['stack'], 'You', False, 'All lights', True))
+        self.assertEqual((base['quality']['snr'], base['quality']['size']), (1, 1))
+        # Three equal lights without the hazy one: brighter stars, but fewer frames against the noise.
+        self.assertAlmostEqual(mine['quality']['size'], 1, delta=.03)
+        self.assertGreater(mine['quality']['stars'], 20)
+        self.assertNotIn('shapes', json.dumps(mine))
+        with self.assertRaisesRegex(ValueError, 'removed last'):
+            self.stacks.remove(ready['id'], 'stack', base['id'])
+        # Results of an older method are measured again, without the registered lights.
+        self.stacks.remove(ready['id'], 'working')
+        with patch.object(stacking.measure, 'REVISION', 99):
+            self.assertEqual({(s['measured'], s['quality']) for s in self.stacks.overview(self.lights)['set']['stacks']}, {(False, None)})
+            self.stacks.measure(ready['id'])
+            self.assertIsNone(self.until(self.stacks)['error'])
+            again = self.stacks.overview(self.lights)['set']['stacks'][0]
+        self.assertEqual((again['id'], again['quality']), (mine['id'], mine['quality']))
+        # The score stays when the file is gone; stacking again replaces it.
+        Path(mine['path']).unlink()
+        self.assertTrue(self.stacks.overview(self.lights)['set']['stacks'][0]['exists'] is False)
+        self.stacks.prepare(self.lights, *(ready['calibration'][k]['id'] for k in ('dark', 'flat')))
+        self.until(self.stacks)
+        self.stacks.stack(ready['id'], good, 'You')
+        self.until(self.stacks)
+        self.assertEqual([(s['label'], s['exists']) for s in self.stacks.overview(self.lights)['set']['stacks']], [('You', True), ('All lights', True)])
+
+    def test_stacks_from_before_the_leaderboard(self):
+        ready = self.prepared()
+        self.stacks.stack(ready['id'], self.lights[:3], 'You')
+        self.until(self.stacks)
+        with self.catalog.connect() as c:
+            for r in c.execute('SELECT id,data FROM stack_results').fetchall():
+                data = json.loads(r['data'])
+                if data['ids'] == self.lights:
+                    c.execute('DELETE FROM stack_results WHERE id=?', (r['id'],))
+                else:
+                    c.execute('UPDATE stack_results SET data=? WHERE id=?', (json.dumps({k: v for k, v in data.items() if k != 'measured'}), r['id']))
+        old = self.stacks.overview(self.lights)['set']['stacks']
+        self.assertEqual([(s['base'], s['measured'], s['quality']) for s in old], [(False, False, None)])
+        self.stacks.stack(ready['id'], self.lights)
+        self.until(self.stacks)
+        now = self.stacks.overview(self.lights)['set']['stacks']
+        self.assertEqual({s['label'] for s in now}, {'You', 'All lights'})
+        self.assertTrue(all(s['quality'] for s in now))
+
+    def test_a_stack_without_stars(self):
+        ready = self.prepared()
+        with patch.dict(os.environ, {'FAKE_MODE': 'starless'}):
+            self.stacks.stack(ready['id'], self.lights)
+            self.assertIsNone(self.until(self.stacks)['error'])
+        only = self.stacks.overview(self.lights)['set']['stacks'][0]
+        self.assertEqual((only['measured'], only['quality'], only['problem']), (True, None, None))
 
     def test_removing_files(self):
         ready = self.prepared()
