@@ -191,6 +191,23 @@ class MeasurementJobTests(unittest.TestCase):
         # Recorded metrics stay as they were.
         self.assertTrue(all(f['fwhm'] is None and f['stars'] is None for f in self.catalog.frames()))
 
+    def test_trails_are_part_of_the_catalog(self):
+        from astrovault import selection
+        self.job.start(self.lights)
+        self.finish()
+        snapshot = self.catalog.snapshot()
+        lights = [f for f in snapshot['frames'] if f['id'] in self.lights]
+        self.assertEqual(len(lights), 3)
+        self.assertTrue(all(f['trail'] == 0 and f['metric_meta']['trail']['unit'] == '0–10' for f in lights))
+        self.assertEqual(snapshot['stats']['metrics']['trail']['count'], len(lights))
+        # Thresholds on trails, and values of an older search, which do not count.
+        rule = {'metric': 'trail', 'unit': '0–10', 'filter': 'L', 'value': 5, 'direction': 'max'}
+        self.assertEqual(selection.classify({**lights[0], 'filter': 'L', 'trail': 6}, [rule])['reasons'], ['trail'])
+        self.assertEqual(selection.classify({**lights[0], 'filter': 'L'}, [rule])['status'], 'accepted')
+        with self.catalog.connect() as c:
+            c.execute("UPDATE measurements SET data=json_remove(data,'$.trail_revision')")
+        self.assertFalse(any('trail' in f for f in self.catalog.snapshot()['frames']))
+
     def test_changed_files_are_measured_again(self):
         self.job.start(self.lights)
         self.finish()

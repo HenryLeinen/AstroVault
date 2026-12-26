@@ -7,9 +7,11 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .proposal import UNITS, propose
+from .proposal import UNITS as RECORDED_UNITS, propose
 
-METRICS = {'hfr','fwhm','guiding_rms','eccentricity','stars'}
+# Trails are rated by AstroVault itself; the statistical proposal compares recorded metrics only.
+UNITS = {**RECORDED_UNITS,'trail':'0–10'}
+METRICS = {'hfr','fwhm','guiding_rms','eccentricity','stars','trail'}
 
 
 def initialize(c):

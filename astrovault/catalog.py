@@ -21,6 +21,7 @@ from .coordinates import reference_positions, suggest, separation
 DEFAULTS = {'timezone':'Europe/Berlin', 'night_boundary_hour':12, 'campaign_gap_days':1,
             'temperature_tolerance':2.0, 'calibration_age_days':90, 'coordinate_match_degrees':1.0,
             'home_latitude':None, 'home_longitude':None, 'min_altitude_degrees':20, 'menu':None}
+TRAIL_UNIT = '0–10'
 # Pages of the left menu that can be moved and hidden. Overview is always first, Settings & import always last.
 MENU = {'targets','coverage','sessions','best-stack','gallery','frames','calibration','todo','equipment','trains'}
 FIELDS = 'path image_index image_name kind stage target observed night exposure camera telescope filter gain offset binx biny width height temperature readmode hfr fwhm eccentricity stars guiding_rms metric_meta calibration_meta ra dec coordinate_source train_id raw'.split()
@@ -879,6 +880,12 @@ class Catalog:
                                         'own_separation':round(separation(r['position'],references[r['target']]),3)}
     def processing_records(self):
         with self.connect() as c:return [dict(r)|{'reviewed_ids':json.loads(r['reviewed_ids']),'input_ids':json.loads(r['input_ids'])} for r in c.execute('SELECT * FROM session_processing')]
+    def _trails(self):
+        """The trail rating of every light that was searched and has not changed since."""
+        from . import measure,trails
+        with self.connect() as c:
+            return dict(c.execute('''SELECT f.id,json_extract(m.data,'$.trail') FROM measurements m JOIN frames f ON f.id=m.frame_id
+                WHERE m.size=f.size AND f.mtime IN (m.mtime,-1) AND m.revision=? AND json_extract(m.data,'$.trail_revision')=?''',(measure.REVISION,trails.REVISION)).fetchall())
     def version(self):
         """Changes whenever any connection (this process or another, e.g. a CLI scan) commits to the catalog."""
         with self._watch_lock:
@@ -897,8 +904,10 @@ class Catalog:
             return value
     def _build_snapshot(self):
         rows=self.frames()
-        settings=self.settings()
+        settings=self.settings();trail=self._trails()
         for r in rows:
+            if trail.get(r['id']) is not None and r['kind']=='LIGHT' and r['stage']=='RAW':
+                r['trail']=trail[r['id']];r['metric_meta']['trail']={'unit':TRAIL_UNIT,'source':'Measured by AstroVault'}
             r['position']={'ra':r['ra'],'dec':r['dec'],'source':r['coordinate_source']} if r['ra'] is not None and r['dec'] is not None else None
         valid=[r for r in rows if r['present'] and not r['scan_error']]
         self._coordinate_targets(valid,settings['coordinate_match_degrees'])
@@ -916,7 +925,7 @@ class Catalog:
         def metric(items,key):
             groups={}
             for item in items:
-                if item[key] is not None:
+                if item.get(key) is not None:
                     measured_unit=item.get('metric_meta',{}).get(key,{}).get('unit','as recorded')
                     groups.setdefault(measured_unit,[]).append(item[key])
             if not groups:return None
@@ -927,7 +936,7 @@ class Catalog:
             fr=g.pop('frames')
             g.update(frame_ids=[r['id'] for r in fr],count=len(fr),exposure=sum(r['exposure'] or 0 for r in fr),
                      start=min(r['observed'] for r in fr),end=max(r['observed'] for r in fr),
-                     metrics={k:metric(fr,k) for k in list(METRICS)})
+                     metrics={k:metric(fr,k) for k in [*METRICS,'trail']})
             sess.append(g)
         targets={}
         years={}
@@ -1005,4 +1014,4 @@ class Catalog:
                 'targets':list(targets.values()),'sessions':sorted(sess,key=lambda x:x['night'],reverse=True),'campaigns':campaigns,
                 'stats':{'exposure':sum(r['exposure'] or 0 for r in lights),'raw_lights':len(lights),'sessions':len(sess),
                          'nights':len({r['night'] for r in lights if r['night']}),'targets':len(targets),'years':years,'monthly':monthly_summary(lights),
-                         'missing_dates':sum(not r['night'] for r in lights),'metrics':{k:metric(lights,k) for k in list(METRICS)}}}
+                         'missing_dates':sum(not r['night'] for r in lights),'metrics':{k:metric(lights,k) for k in [*METRICS,'trail']}}}

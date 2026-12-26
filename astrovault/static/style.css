@@ -55,3 +55,5 @@ button.link{background:none;border:0;padding:0;color:var(--primary);text-decorat
 @media(max-width:1150px){.best-play{grid-template-columns:1fr}aside.best-result{position:static;max-height:none;order:-1}}
 #viewer-trails{position:absolute;pointer-events:none}#viewer-trails line{stroke:#ffb02e;stroke-width:1.5;stroke-dasharray:7 5}
 .menu-items{list-style:none;margin:14px 0;padding:0;max-width:520px}.menu-items li{display:grid;grid-template-columns:18px 1fr auto;gap:10px;align-items:center;padding:6px 8px;border:1px solid var(--line);border-radius:7px;margin:5px 0;background:var(--surface)}.menu-items li[draggable]{cursor:grab}.menu-items button{padding:3px 10px}.menu-items small,.menu-grip{color:var(--muted)}.menu-items .menu-fixed{border-style:dashed;min-height:42px;color:var(--muted)}.menu-items .menu-before{box-shadow:0 -3px 0 var(--accent-border)}.menu-items .menu-after{box-shadow:0 3px 0 var(--accent-border)}
+/* Outlined, so that a rejected light is not mistaken for the red of R or Ha. */
+.stat-chart circle[fill="#ff5555"]:not(.best-marked){stroke:var(--text);stroke-width:1.4;stroke-dasharray:none;fill-opacity:1}

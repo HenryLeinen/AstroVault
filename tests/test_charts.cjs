@@ -29,3 +29,9 @@ assert.equal((separated.match(/<svg /g)||[]).length,2);assert.match(separated,/U
 assert.equal(charts.metricUnitLabel(unitFrames,'fwhm'),'multiple units');
 assert.match(charts.scatter(unitFrames,'stars'),/Detected stars versus acquisition time/);
 assert.match(charts.scatter(unitFrames,'eccentricity'),/Eccentricity versus acquisition time/);
+
+const kinds={l:['L','Lum','luminance','L-Pro'],r:['R','Red'],g:['G','green'],b:['B','Blue'],ha:['Ha','H-alpha','Ha 7nm','Hα'],oiii:['Oiii','OIII 3nm','O3'],sii:['Sii','S2'],duo:['L-Extreme','Ha-Oiii (L-Extreme 7nm)','Sii-Oiii (Altair 4nm)'],none:['No Filter','NoFilter','No Filter-4',null,'Unknown filter'],other:['Moon','<img onerror=x>']};
+for(const [kind,names] of Object.entries(kinds))for(const name of names)assert.equal(charts.filterKind(name),kind,String(name));
+const twoTrains=charts.scatter([fixture(1,{hfr:2}),fixture(2,{hfr:3,train_id:2,train_name:'Setup B'}),fixture(3,{hfr:3,filter:'R'})],'hfr');
+assert.equal((twoTrains.match(/stroke="var\(--filter-ha\)"/g)||[]).length,1);assert.match(twoTrains,/fill="var\(--filter-r\)"/);
+assert.match(charts.bars(buckets,'Exposure',charts.filterColor),/background:var\(--filter-ha\).*background:var\(--filter-r\)/s);
