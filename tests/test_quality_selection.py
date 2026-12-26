@@ -44,6 +44,14 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(selection.export_set(self.cat,manifest['id'],'paths')['count'],2)
         Path(exported['frames'][0]['path']).write_bytes(b'changed')
         with self.assertRaises(ValueError):selection.export_set(self.cat,manifest['id'])
+    def test_saved_sets_are_found_again_after_the_archive_moved(self):
+        ids=[f['id'] for f in self.rows];manifest=selection.create_set(self.cat,{'scope':self.scope,'name':'Mine','frame_ids':ids[:2]})
+        self.assertEqual([(s['name'],s['frame_ids']) for s in selection.saved_for(self.cat,ids)],[('Mine',sorted(ids[:2]))])
+        self.assertEqual(selection.saved_for(self.cat,ids[2:]),[])
+        for f in manifest['frames']:f['id']+=1000;f['path']='/old/disk/'+Path(f['path']).name
+        with self.cat.connect() as c:c.execute('UPDATE stacking_sets SET manifest=?',(json.dumps(manifest),))
+        self.assertEqual(selection.saved_for(self.cat,ids)[0]['frame_ids'],sorted(ids[:2]))
+        with self.assertRaises(ValueError):selection.saved_for(self.cat,['1'])
     def test_missing_measurement_policy_and_scope_validation(self):
         selection.update(self.cat,self.rule(metric='fwhm',value=2))
         data={'scope':self.scope,'name':'Unknown quality','frame_ids':[f['id'] for f in self.rows]}

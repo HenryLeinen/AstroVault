@@ -435,7 +435,18 @@ Levels use a 16-bit scale (0–65,535) for every camera. One-shot-color images a
 
 **Finished stacks** measures the stacked, unprocessed images (master lights) associated with the session, or all stacks of the target. Compare only stacks of the same size and scaling: drizzle, for example, changes star width and noise.
 
-Measuring runs in the background while you use other pages. It needs about 0.5 seconds for a 9-megapixel image and one second for 26 megapixels, up to about 4 GB of memory, and can be stopped at any time. Values are stored in the catalog and measured again only when a file changes. Only XISF and FITS images can be measured. The files are never changed, and recorded metrics are kept separately.
+Measuring runs in the background while you use other pages. It needs about 0.5 seconds for a 9-megapixel image and one second for 26 megapixels, with up to about 4 GB of memory, and can be stopped at any time. Values are stored in the catalog and measured again only when a file changes. Only XISF and FITS images can be measured. The files are never changed, and recorded metrics are kept separately.
+
+#### Predicting and playing
+
+Once the lights are measured, AstroVault predicts the stack of any selection. Lights with the same filter, exposure, gain and image size form one stack.
+
+- Drag the dashed line in a chart to reject lights beyond it. Arrow keys move a focused line (with Shift in larger steps), and a double-click removes the limit. Shift+click a dot, or use the checkboxes under **All values and single choices**, to keep or reject one light. Single choices win over limits.
+- **Effective exposure** is the time you would need with only your best lights for the same result. The **goal** decides how much star size counts: fully for fine detail, half for balanced, not at all for faint signal.
+- **Best possible result by number of lights** shows how the result changes as the least useful lights are removed; the shaded band marks selections within 3 % of the best, which are practically equal. **Effect of the … limit** shows the result for every position of the line you moved last.
+- **AstroVault** is its suggestion: the fewest lights that reach at least 99.5 % of the best prediction. Several files of the same exposure count once. Your saved stacking sets and your earlier stacks appear beside it if their lights are known from WBPP logs or assigned relationships. **Use** starts from that selection.
+
+The prediction adds up the noise of the lights, weighted by (transparency / noise)², and fits the sum of their star profiles. Compared with real test stacks of three luminance and red sessions (seven selections each, simple alignment, no calibration), the predicted score agreed within about 1–5 % for sensible selections and within about 15 % for deliberately poor ones. Satellite trails, outlier rejection, gradients and calibration are not part of it, and your choices are kept in the browser only. Files are never moved or deleted.
 
 ### Stacking proposal and AI assistant (v0.13.0)
 

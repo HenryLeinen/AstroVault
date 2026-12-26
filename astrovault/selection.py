@@ -149,3 +149,24 @@ def export_set(catalog,identifier,format='json'):
         if any('\n' in p or '\r' in p for p in paths):raise ValueError('A filename contains a newline; use the JSON manifest')
         return {'name':manifest['name'],'content':'\n'.join(sorted(paths))+'\n','count':len(paths)}
     return manifest
+
+
+def saved_for(catalog,ids):
+    """Saved stacking sets that contain some of these lights, by record or, for a moved archive, by file name and size."""
+    if not isinstance(ids,list) or not ids or len(ids)>20000 or any(type(i) is not int for i in ids):raise ValueError('Choose images')
+    rows=[];ids=list(dict.fromkeys(ids))
+    with catalog.connect() as c:
+        for start in range(0,len(ids),500):
+            part=ids[start:start+500];rows+=c.execute('SELECT id,path,image_index,size FROM frames WHERE id IN ('+','.join('?'*len(part))+')',part).fetchall()
+        sets=c.execute('SELECT id,name,created,manifest FROM stacking_sets ORDER BY created DESC').fetchall()
+    exact={(r['id'],r['path']) for r in rows};moved={}
+    for r in rows:moved.setdefault((Path(r['path']).name,r['image_index'],r['size']),[]).append(r['id'])
+    result=[]
+    for r in sets:
+        found=set()
+        for f in json.loads(r['manifest'])['frames']:
+            if (f['id'],f['path']) in exact:found.add(f['id']);continue
+            same=moved.get((Path(f['path']).name,f['image_index'],f['size']),[])
+            if len(same)==1:found.add(same[0])
+        if found:result.append({'id':r['id'],'name':r['name'],'created':r['created'],'frame_ids':sorted(found)})
+    return result
