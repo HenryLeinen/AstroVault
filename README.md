@@ -410,7 +410,7 @@ The shared palettes live in `astrovault/static/themes.css`; semantic CSS variabl
 
 ### Session contents, WBPP stacks and coordinates (v0.12.0)
 
-**Sessions & campaigns** shows badges for every session and a **Session contents** table; **Contents** and **Campaign contents** open the details. For each session AstroVault lists:
+**Sessions & campaigns** shows badges for every session and a **Session contents** table for all sessions, which starts collapsed; **Contents** and **Campaign contents** open the details. For each session AstroVault lists:
 
 - **Calibration** per filter (flats) and per exposure (darks), with the evidence level: *Confirmed* (your stored links), *Documented* (named in a WBPP log of a stack containing these lights), *Automatic match* (one best candidate by metadata, folder and date), *Ambiguous* (several equally good candidates; choose one with **Assign processing & calibration**) or *Missing*. Bias and dark-flat frames appear when found.
 - **Stacked images** with their identified input frames and **real integration time**. Inputs come from confirmed relationships, the WBPP log or WBPP registered frames on disk. When the input count matches `NCOMBINE`, the integration is the sum of input exposures. Otherwise it is `NCOMBINE × EXPTIME`, marked as an estimate. Several stacks for the same filter are flagged.

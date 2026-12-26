@@ -65,7 +65,9 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   if(b.dataset.contentAssign){$('#session-contents').close();openProcessing({sessions:[b.dataset.contentAssign]});}
   if(b.dataset.contentFiles)guard(()=>openFiles({session:b.dataset.contentFiles}));
 });
-function contentsOverview(){return `<section class="panel" id="session-overview" aria-label="Session contents"><div class="contents-heading"><h2>Session contents</h2><label class="row"><input type="checkbox" id="contents-attention" ${contentsState.attention?'checked':''}> Only sessions with open questions</label></div><p class="hint">Calibration, stacks and processed images detected for each session. Green: confirmed or documented by a WBPP log. Amber: needs your decision. Red: missing.</p><div id="session-overview-table"></div></section>`;}
+// A work list for the whole archive, so it starts closed; the browser remembers what you open, as for the sections in Settings.
+function contentsOverview(){const open=db.sessions.filter(s=>AstroContents.needsAttention(s.association)).length;
+ return settingsSection('session-contents','Session contents',open?tag(`${open.toLocaleString()} with open questions`,'amber'):tag('No open questions','green'),`<label class="row"><input type="checkbox" id="contents-attention" ${contentsState.attention?'checked':''}> Only sessions with open questions</label><p class="hint">Calibration, stacks and processed images detected for each session. Green: confirmed or documented by a WBPP log. Amber: needs your decision. Red: missing.</p><div id="session-overview-table"></div>`);}
 function renderContentsOverview(sessions){
   const destination=$('#session-overview-table');if(!destination)return;
   $('#contents-attention').onchange=e=>{contentsState.attention=e.target.checked;renderContentsOverview(sessions);};
