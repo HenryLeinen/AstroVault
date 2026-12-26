@@ -1,0 +1,19 @@
+'use strict';
+// Settings → Image measurements: measure new lights after a scan, and all lights that were never measured.
+let measuringTimer=null;
+const measuringTag=()=>db.settings.measure_new_lights?tag('After every scan','green'):tag('On request');
+function measuringSettings(){return settingsSection('measuring','Image measurements',measuringTag(),`<p class="hint">A scan reads only the image headers. Trails, sky noise and star width are measured from the pixels, which takes about a second or two per light. The results are saved in the catalog; your images are only read.</p><label class="check-label"><input type="checkbox" id="measure-new" ${db.settings.measure_new_lights?'checked':''}> Measure new lights after every scan</label><div id="measure-all" role="status"><p class="hint">Counting lights…</p></div><p class="hint">Measuring runs in the background with low priority, newest lights first. It pauses during a scan and while you measure lights on another page. You can stop it, or close AstroVault, at any time: measured lights are kept, and the button continues with the rest.</p>`);}
+const measuringTime=s=>s<90?'about a minute':s<5400?`about ${Math.round(s/60)} minutes`:`about ${(s/3600).toFixed(s<36000?1:0)} hours`;
+function bindMeasuring(){$('#measure-new').onchange=e=>guard(async()=>{const box=e.target,on=box.checked;try{const {result}=await api('settings',{measure_new_lights:on});db.settings.measure_new_lights=result.measure_new_lights;document.querySelector('[data-settings-section=measuring] summary .tag').outerHTML=measuringTag();notice(on?'New lights are measured after every scan.':'New lights are measured only on request.');}catch(error){box.checked=!on;throw error;}});
+ drawArchiveMeasuring().catch(error=>notice(error.message));}
+async function drawArchiveMeasuring(before=false){clearTimeout(measuringTimer);const {background:job}=await api('measure');let box=$('#measure-all');if(page!=='settings'||!box)return;
+ if(job.running){
+  if(!$('#measure-all-stop')){box.innerHTML='<div class="best-progress"><progress aria-label="Measuring lights"></progress><span></span><button type="button" id="measure-all-stop">Stop</button></div>';$('#measure-all-stop').onclick=()=>guard(async()=>{$('#measure-all-stop').disabled=true;await api('measure-all-cancel',{cancel:true});});}
+  const bar=box.querySelector('progress');bar.max=job.total;bar.value=job.done;
+  box.querySelector('span').textContent=`${job.done.toLocaleString()} of ${job.total.toLocaleString()} lights`+(job.waiting?' · paused for another task':job.done>=20?` · ${measuringTime(job.seconds/job.done*(job.total-job.done))} left`:'');
+  measuringTimer=setTimeout(()=>drawArchiveMeasuring(true).catch(()=>{measuringTimer=setTimeout(()=>drawArchiveMeasuring(true).catch(()=>{}),5000);}),1000);return;}
+ if(before){box.innerHTML='<p>Updating the catalog…</p>';await refreshCatalog();}
+ const {waiting}=await api('measure-waiting');box=$('#measure-all');if(page!=='settings'||!box)return;
+ const problem=job.error?`<p role="alert">Measuring stopped: ${esc(job.error)}</p>`:job.failed?`<p>${job.failed.toLocaleString()} of ${job.total.toLocaleString()} lights could not be read. ${esc(job.errors[0]?.path||'')}: ${esc(job.errors[0]?.error||'')}</p>`:'';
+ box.innerHTML=problem+(waiting?`<p><button type="button" id="measure-all-start">Measure ${waiting.toLocaleString()} ${waiting===1?'light':'lights'}</button> <span class="hint">${waiting>60?'This can take '+measuringTime(waiting*1.5)+'.':''}</span></p>`:'<p>All raw lights are measured.</p>');
+ if(waiting)$('#measure-all-start').onclick=()=>guard(async()=>{$('#measure-all-start').disabled=true;const {result}=await api('measure-all',{all:true});if(result.offline)notice(`${result.offline.toLocaleString()} lights are on a disk that is not connected. Connect it and select the button again to measure them.`);await drawArchiveMeasuring();});}

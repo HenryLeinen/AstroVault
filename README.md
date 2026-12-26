@@ -427,6 +427,8 @@ Scanning commits metadata in batches and shows progress from page load, includin
 
 **Best stack** works on one session at a time. Choose a target and a session, then select **Measure … lights**. AstroVault reads each image and measures it with the same method, whichever program recorded it:
 
+Lights can also be measured without opening a session. Under **Settings & import → Image measurements**, switch on **Measure new lights after every scan** (off by default), or select **Measure … lights** for all raw lights that were never measured. Both run in the background with low priority, newest lights first, and pause during a scan and while you measure lights yourself. A large archive takes hours; it can be stopped at any time and continued later. Lights on a disk that is not connected are left out.
+
 | Metric | Meaning |
 |---|---|
 | Transparency | Brightness of the same stars compared with the clearest frames of the same filter, exposure and gain (1 = clearest). Clouds and haze lower it. Frames may be shifted or turned, also after a meridian flip. |

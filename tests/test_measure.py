@@ -253,6 +253,88 @@ class MeasurementJobTests(unittest.TestCase):
         go.set()
         self.assertTrue(self.finish()['cancelled'])
 
+    def wait_background(self):
+        deadline = time.monotonic()+20
+        while self.job.status()['background']['running']:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.02)
+        return self.job.status()['background']
+
+    def test_background_measures_what_is_missing(self):
+        self.job.start(self.lights[:1])
+        self.finish()
+        waiting = self.job.waiting()
+        self.assertEqual(list(waiting), [self.ids['broken'], self.lights[2], self.lights[1]])  # newest first, no darks
+        self.assertEqual(self.job.measure_waiting(known=waiting), {'added': 0, 'offline': 0})
+        self.assertFalse(self.job.status()['background']['running'])
+        self.assertEqual(self.job.measure_waiting(known={self.ids['broken'], self.lights[2]})['added'], 1)
+        self.assertEqual(self.wait_background()['done'], 1)
+        self.assertEqual(self.job.measure_waiting()['added'], 2)
+        status = self.wait_background()
+        self.assertEqual((status['done'], status['total'], status['failed'], status['error']), (2, 2, 1, None))
+        self.assertEqual(self.job.waiting(), {})  # the unreadable image is remembered
+        self.assertEqual(len(self.job.values(self.lights)['frames']), 3)
+        with self.catalog.connect() as c:
+            c.execute("UPDATE measurements SET data=json_remove(data,'$.trail_revision') WHERE frame_id=?", (self.lights[0],))
+        self.assertEqual(list(self.job.waiting()), [self.lights[0]])
+
+    def test_background_leaves_out_disconnected_disks(self):
+        self.images.rename(self.root/'gone')
+        self.assertEqual(self.job.measure_waiting(), {'added': 0, 'offline': 4})
+        self.assertFalse(self.job.status()['background']['running'])
+
+    def test_background_gives_way_and_stops(self):
+        self.job.busy = lambda: True  # a scan is running
+        self.assertEqual(self.job.measure_waiting()['added'], 4)
+        self.assertEqual(self.job.measure_waiting()['added'], 0)
+        time.sleep(0.2)
+        status = self.job.status()['background']
+        self.assertTrue(status['running'] and status['waiting'])
+        self.assertEqual((status['done'], status['total']), (0, 4))
+        self.job.start(self.lights[:1])  # a measurement by the user does not wait for it
+        self.assertEqual(self.finish()['done'], 1)
+        self.job.cancel_background()
+        self.assertTrue(self.wait_background()['cancelled'])
+        self.assertEqual(len(self.job.waiting()), 3)
+        self.job.busy = lambda: False
+        self.job.measure_waiting()
+        self.assertEqual(self.wait_background()['done'], 3)
+
+    def test_new_lights_are_measured_after_a_scan(self):
+        from astrovault.__main__ import make_handler
+        server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.catalog))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f'http://127.0.0.1:{server.server_port}/api/'
+        def call(path, data=None):
+            with urlopen(Request(base+path, data=json.dumps(data).encode() if data is not None else None, headers={'Content-Type': 'application/json'})) as response:
+                return json.load(response)
+        def scan():
+            call('scan', {})
+            deadline = time.monotonic()+20
+            while call('scan')['running'] or call('measure')['background']['running']:
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.05)
+            return call('scan')['result'].get('measuring')
+        try:
+            self.write('new1.fits', sky(*stars(), seed=5), minute=20)
+            self.assertIsNone(scan())  # off by default
+            self.assertEqual(call('measure-waiting')['waiting'], 5)
+            with self.assertRaises(HTTPError):
+                call('settings', {'measure_new_lights': 'yes'})
+            call('settings', {'measure_new_lights': True})
+            self.write('new2.fits', sky(*stars(), seed=6), minute=21)
+            self.assertEqual(scan(), 1)
+            self.assertEqual(call('measure-waiting')['waiting'], 5)  # older lights wait for the button
+            self.assertEqual(call('measure-all', {'all': True})['result']['added'], 5)
+        finally:
+            call('measure-all-cancel', {'cancel': True})
+            deadline = time.monotonic()+20
+            while call('measure')['background']['running']:
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.05)
+            server.shutdown()
+            server.server_close()
+
     def test_http(self):
         from astrovault.__main__ import make_handler
         server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.catalog))

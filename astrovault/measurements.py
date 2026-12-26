@@ -1,5 +1,7 @@
 """Stored image measurements and the background job that takes them."""
 import json
+import os
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +13,7 @@ WORKERS = 4
 PIXELS = 110_000_000      # pixels decoded at the same time, which keeps the job within about 4 GB of memory
 SAVE_SECONDS = 15         # every save makes the catalog rebuild its overview, so results are saved in batches
 MAX_IMAGES = 20000
+BACKGROUND_SAVE_SECONDS = 120  # nobody waits for these, so the catalog may be rebuilt less often
 
 
 def initialize(c):
@@ -35,6 +38,10 @@ class Measurements:
         self.room = threading.Condition()
         self.pixels = 0
         self.scales, self.scales_lock = {}, threading.Lock()
+        # Lights measured without anybody waiting for them. They give way to a scan and to measurements started by the user.
+        self.busy = lambda: False
+        self.queue, self.queue_lock = {}, threading.Lock()
+        self.background, self.background_stop = None, threading.Event()
 
     def _ids(self, value):
         if not isinstance(value, list) or not value or len(value) > MAX_IMAGES or any(type(i) is not int for i in value):
@@ -103,7 +110,10 @@ class Measurements:
 
     def status(self):
         with self.lock:
-            return dict(self.job) if self.job else {'running': False}
+            job = dict(self.job) if self.job else {'running': False}
+        with self.queue_lock:
+            job['background'] = {**self.background, 'waiting': self.running() or self.busy()} if self.background else {'running': False}
+        return job
 
     def cancel(self):
         self.stop.set()
@@ -125,8 +135,6 @@ class Measurements:
             return dict(self.job)
 
     def _measure(self, row, roots):
-        if self.stop.is_set():
-            return None
         size = min(int((row['width'] or 6000)*(row['height'] or 4000)), PIXELS)
         with self.room:
             self.room.wait_for(lambda: self.pixels == 0 or self.pixels+size <= PIXELS)
@@ -152,6 +160,102 @@ class Measurements:
                 self.pixels -= size
                 self.room.notify_all()
 
+    def _record(self, row, roots):
+        """The database row of one measured image, and what went wrong."""
+        message = None
+        try:
+            data, stars = self._measure(row, roots)
+        except OSError as error:
+            return None, str(error)  # Not stored: the file may be readable next time.
+        except Exception as error:
+            message = str(error) or type(error).__name__
+            data, stars = {'error': message}, []
+        return (row['id'], row['mtime'], row['size'], measure.REVISION, json.dumps(data), json.dumps(stars)), message
+
+    def waiting(self):
+        """Raw lights without current measurements, newest first."""
+        with self.catalog.connect() as c:
+            return {r['id']: dict(r) for r in c.execute('''SELECT f.id,f.path,f.image_index,f.mtime,f.size,f.width,f.height,'RAW' AS stage
+                FROM frames f LEFT JOIN measurements m ON m.frame_id=f.id LEFT JOIN frame_classifications o ON o.frame_id=f.id
+                WHERE f.unregistered=0 AND f.present=1 AND f.scan_error IS NULL AND COALESCE(o.kind,f.kind)='LIGHT' AND COALESCE(o.stage,f.stage)='RAW'
+                AND NOT (m.frame_id IS NOT NULL AND m.revision=? AND m.size=f.size AND f.mtime IN (m.mtime,-1)
+                         AND (json_extract(m.data,'$.error') IS NOT NULL OR COALESCE(json_extract(m.data,'$.trail_revision'),0)=?))
+                ORDER BY f.observed DESC''', (measure.REVISION, trails.REVISION))}
+
+    def measure_waiting(self, known=None):
+        """Measure all waiting lights in the background; with known ids, only those that are not among them."""
+        rows = self.waiting()
+        roots = [Path(p) for p in self.catalog.roots()]
+        there = [r for r in roots if r.is_dir()]
+        with self.queue_lock:
+            running = bool(self.background and self.background['running'])
+            chosen = {i: r for i, r in rows.items() if known is None or i not in known or i in self.queue}
+            reachable = {i: r for i, r in chosen.items() if any(Path(r['path']).is_relative_to(root) for root in there)}
+            added = [i for i in reachable if i not in self.queue]
+            self.queue.update(reachable)  # also refreshes files that changed while they waited
+            if not running and reachable:
+                self.background_stop.clear()
+                self.background = {'running': True, 'total': 0, 'done': 0, 'failed': 0, 'errors': [], 'seconds': 0, 'cancelled': False, 'error': None}
+                threading.Thread(target=self._background, daemon=True).start()
+            if self.background:
+                self.background['total'] += len(added)
+        return {'added': len(added), 'offline': len(chosen)-len(reachable)}
+
+    def cancel_background(self):
+        self.background_stop.set()
+        with self.queue_lock:
+            self.queue.clear()
+        return self.status()
+
+    def _background(self):
+        results, saved, active = [], time.monotonic(), 0
+        if sys.platform == 'linux':
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)  # this thread and those it starts
+
+        def work():
+            nonlocal results, saved, active
+            while not self.background_stop.is_set():
+                if self.running() or self.busy():
+                    self.background_stop.wait(0.5)
+                    continue
+                with self.queue_lock:
+                    if not self.queue:
+                        return
+                    row = self.queue.pop(next(iter(self.queue)))
+                started, batch = time.monotonic(), None
+                record, message = self._record(row, [Path(p) for p in self.catalog.roots()])
+                with self.queue_lock:
+                    active += (time.monotonic()-started)/WORKERS
+                    if record:
+                        results.append(record)
+                    if time.monotonic()-saved > BACKGROUND_SAVE_SECONDS:
+                        batch, results, saved = results, [], time.monotonic()
+                    self.background['done'] += 1
+                    self.background['seconds'] = active
+                    if message:
+                        self.background['failed'] += 1
+                        if len(self.background['errors']) < 20:
+                            self.background['errors'].append({'path': row['path'], 'error': message})
+                if batch:
+                    self._save(batch)
+
+        problem = None
+        while True:
+            try:
+                with ThreadPoolExecutor(WORKERS) as pool:
+                    for future in [pool.submit(work) for _ in range(WORKERS)]:
+                        future.result()
+                batch, results = results, []
+                self._save(batch)
+            except Exception as error:
+                problem = str(error) or type(error).__name__
+            with self.queue_lock:
+                if problem or self.background_stop.is_set():
+                    self.queue.clear()
+                if not self.queue:
+                    self.background.update(running=False, cancelled=self.background_stop.is_set() and not problem, error=problem)
+                    return
+
     def _save(self, results):
         if results:
             with self.catalog.connect() as c:
@@ -162,22 +266,13 @@ class Measurements:
 
         def one(row):
             nonlocal results, saved
-            try:
-                outcome = self._measure(row, roots)
-                if outcome is None:
-                    return
-                data, stars = outcome
-            except OSError as error:
-                # Not stored: the file may be readable next time.
-                data, stars, message = None, None, str(error)
-            except Exception as error:
-                data, stars, message = {'error': str(error) or type(error).__name__}, [], str(error) or type(error).__name__
-            else:
-                message = None
+            if self.stop.is_set():
+                return
+            record, message = self._record(row, roots)
             batch = None
             with guard:
-                if data is not None:
-                    results.append((row['id'], row['mtime'], row['size'], measure.REVISION, json.dumps(data), json.dumps(stars)))
+                if record:
+                    results.append(record)
                 if time.monotonic()-saved > SAVE_SECONDS:
                     batch, results, saved = results, [], time.monotonic()
             if batch:

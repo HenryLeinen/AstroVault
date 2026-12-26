@@ -7,6 +7,7 @@ import gzip
 import json
 import os
 import socket
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -27,6 +28,7 @@ def make_handler(catalog, allowed_hosts=()):
     thumbnailer = Thumbnailer(Path(catalog.db).parent/'thumbnails')
     assistant = Assistant(catalog, thumbnailer)
     measurements = Measurements(catalog)
+    measurements.busy = lambda: state['running']
     stacking = Stacking(catalog, measurements)
     assistant_busy = threading.Lock()  # One conversation turn at a time: the local model shares one GPU.
     # Catalog-derived responses, keyed by request path and valid until the database changes.
@@ -182,6 +184,8 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,value)
                 if url.path=='/api/stacking':
                     return self.respond(200,stacking.status())
+                if url.path=='/api/measure-waiting':
+                    return self.respond(200,{'waiting':len(measurements.waiting())})
                 if url.path=='/api/measure':
                     return self.respond(200,measurements.status())
                 if url.path=='/api/thumbnail':
@@ -204,7 +208,7 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,payload,'image/jpeg')
                 if url.path=='/api/candidates':
                     return self.respond(200,catalog.candidates(int(parse_qs(url.query)['id'][0])))
-                assets={'/menu.js':'menu.js','/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/best-stack.js':'best-stack.js','/best-model.js':'best-model.js','/best-stacking.js':'best-stacking.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/inventory.js':'inventory.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
+                assets={'/menu.js':'menu.js','/measuring.js':'measuring.js','/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/best-stack.js':'best-stack.js','/best-model.js':'best-model.js','/best-stacking.js':'best-stacking.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/inventory.js':'inventory.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
                 if url.path not in assets:
                     return self.respond(404,{'error':'Not found'})
                 name=assets[url.path]
@@ -258,6 +262,8 @@ def make_handler(catalog, allowed_hosts=()):
                         value=catalog.configure(data)
                 elif path=='/api/measurements': value=measurements.values(data.get('ids'))
                 elif path=='/api/saved-selections': value=selection.saved_for(catalog,data.get('ids'))
+                elif path=='/api/measure-all': value=measurements.measure_waiting()
+                elif path=='/api/measure-all-cancel': value=measurements.cancel_background()
                 elif path=='/api/measure-cancel': value=measurements.cancel()
                 elif path=='/api/stacking': value=stacking.overview(data.get('ids'))
                 elif path=='/api/stacking-calibration': value=stacking.calibration(data.get('ids'))
@@ -313,7 +319,13 @@ def make_handler(catalog, allowed_hosts=()):
                     def update_progress(value):
                         with lock: state['progress']=value
                     def work():
-                        try: result=catalog.scan(progress=update_progress)
+                        try:
+                            before=measurements.waiting() if catalog.settings()['measure_new_lights'] else None
+                            result=catalog.scan(progress=update_progress)
+                            if before is not None:
+                                # Read by the browser when the scan is finished; the scan itself stays successful.
+                                try: result['measuring']=measurements.measure_waiting(before)['added']
+                                except Exception as error: print('New lights could not be queued for measuring:',error,file=sys.stderr)
                         except Exception as e:
                             result={'error':str(e)}
                             with lock:

@@ -20,7 +20,7 @@ from .coordinates import reference_positions, suggest, separation
 
 DEFAULTS = {'timezone':'Europe/Berlin', 'night_boundary_hour':12, 'campaign_gap_days':1,
             'temperature_tolerance':2.0, 'calibration_age_days':90, 'coordinate_match_degrees':1.0,
-            'home_latitude':None, 'home_longitude':None, 'min_altitude_degrees':20, 'menu':None}
+            'home_latitude':None, 'home_longitude':None, 'min_altitude_degrees':20, 'menu':None, 'measure_new_lights':False}
 TRAIL_UNIT = '0–10'
 # Pages of the left menu that can be moved and hidden. Overview is always first, Settings & import always last.
 MENU = {'targets','coverage','sessions','best-stack','gallery','frames','calibration','todo','equipment','trains'}
@@ -421,6 +421,7 @@ class Catalog:
         if not isinstance(s['night_boundary_hour'], int) or not isinstance(s['campaign_gap_days'],int):
             raise ValueError('Night hour and campaign gap must be integers')
         if (s['home_latitude'] is None)!=(s['home_longitude'] is None):raise ValueError('Enter both latitude and longitude, or leave both empty')
+        if type(s['measure_new_lights']) is not bool:raise ValueError('Invalid setting: measure_new_lights')
         if s['menu'] is not None:
             if not isinstance(s['menu'],dict) or set(s['menu'])!={'order','hidden'}:raise ValueError('Invalid menu')
             for ids in s['menu'].values():
