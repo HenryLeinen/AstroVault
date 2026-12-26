@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.16.0
 
 - **Best stack**, a new page for one session at a time. As a first step it measures the raw lights and the finished stacks from the pixels: sky background, gradient, noise, star width (FWHM), eccentricity and number of stars, plus the **transparency** of each light, which compares the brightness of the same stars between frames and so reveals clouds and haze. The measurement runs in the background, can be stopped, and is stored in the catalog. Image files and the values recorded by capture software stay unchanged. Image details show the measured values too.
 - **Predict and play.** For each filter, Best stack predicts the **quality score** of a stack from its signal to noise and star shape, relative to the stack of all lights. Drag the limit in any chart, or keep and reject single lights, and the prediction follows at once. Charts show the best possible result for every number of lights and the effect of the limit you are moving. Compare your selection with the predicted best, all lights, your saved stacking sets and earlier stacks whose WBPP log names their lights. Goals: balanced, fine detail or faint signal.
