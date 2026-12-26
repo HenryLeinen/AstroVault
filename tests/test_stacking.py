@@ -1,0 +1,215 @@
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from astrovault import stacking
+from astrovault.catalog import Catalog
+from astrovault.measurements import Measurements
+from astrovault.stacking import Stacking
+
+try:
+    import numpy as np
+    from astropy.io import fits
+    from test_measure import HEIGHT, WIDTH, sky, stars
+    READY = True
+except ImportError:
+    READY = False
+
+# Stands in for PixInsight: reads the job and writes the files and reports that the real script would write.
+FAKE = '''#!%s
+import json, os, pathlib, sys, time
+script, job = next(a for a in sys.argv if a.startswith('-r='))[3:].split(',')
+job = json.loads(pathlib.Path(job).read_text()); work = pathlib.Path(job['work']); mode = os.environ.get('FAKE_MODE')
+state = {'step': 'Working', 'done': 0, 'total': 1, 'finished': False, 'error': None, 'result': {}}
+def report(): pathlib.Path(job['status']).write_text(json.dumps(state))
+report()
+if mode == 'hang': time.sleep(60)
+if mode == 'crash': sys.exit(1)
+if mode == 'error':
+    state['error'] = 'Stacking failed'; pathlib.Path(job['status']+'.log').write_text('[now] *** Error: Something specific')
+    report(); sys.exit(0)
+if 'prepare' in job:
+    (work/'registered').mkdir(exist_ok=True); lights = job['prepare']['lights']
+    for l in lights:
+        assert os.path.getsize(l['file']) > 0
+        if not (mode == 'unregistered' and l is lights[-1]): (work/'registered'/('%%d.xisf' %% l['id'])).write_text('x')
+    state['result']['failed'] = [lights[-1]['id']] if mode == 'unregistered' else []
+else:
+    pathlib.Path(job['stack']['output']).write_text('stack'); state['result']['rejected'] = [0.01, 0.02]
+state['finished'] = True; report()
+''' % sys.executable
+
+
+@unittest.skipUnless(READY and os.name == 'posix', 'Image dependencies not installed')
+class StackingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name).resolve()
+        self.images = self.root/'images'
+        self.images.mkdir()
+        self.program = self.root/'pixinsight'
+        self.program.write_text(FAKE)
+        self.program.chmod(0o755)
+        environment = patch.dict(os.environ, {'ASTROVAULT_PIXINSIGHT': str(self.program)})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.addCleanup(self.temp.cleanup)
+        self.catalog = Catalog(self.root/'db')
+        self.catalog.add_root(self.images)
+        positions, fluxes = stars()
+        for n, factor in enumerate((1, .5, 1, 1)):
+            self.write('LIGHT', f'light{n}', sky(positions, fluxes*factor, seed=n), n, FILTER='L')
+        flat = np.full((HEIGHT, WIDTH), 20000)
+        for n in range(3):
+            self.write('DARK', f'dark{n}', flat*0+8192, n)                          # headers fit, the level does not
+            self.write('DARK', f'plain{n}', flat*0+300, n, EXPTIME=None)              # nothing to check it by
+            self.write('BIAS', f'bias{n}', flat*0+300, n, EXPTIME=0)
+            self.write('FLAT', f'flat{n}', flat, n, FILTER='L', EXPTIME=1)
+            self.write('FLAT', f'red{n}', flat, n, FILTER='R', EXPTIME=1)
+        self.catalog.scan()
+        self.ids = {Path(f['path']).stem: f['id'] for f in self.catalog.frames()}
+        self.lights = sorted(self.ids[f'light{n}'] for n in range(4))
+        self.measurements = Measurements(self.catalog)
+        self.measurements.start(self.lights)
+        self.until(self.measurements)
+        self.stacks = Stacking(self.catalog, self.measurements)
+        self.addCleanup(self.stacks.close)
+
+    def write(self, kind, name, image, minute, **header):
+        folder = self.images/f'{kind}-{name[:-1]}'
+        folder.mkdir(exist_ok=True)
+        hdu = fits.PrimaryHDU(np.clip(image, 0, 65535).astype(np.uint16))
+        for key, value in ({'IMAGETYP': kind, 'OBJECT': 'M 31', 'DATE-OBS': f'2025-01-02T22:{minute:02}:00', 'EXPTIME': 60, 'INSTRUME': 'Cam',
+                            'TELESCOP': 'Scope', 'GAIN': 100, 'OFFSET': 10, 'CCD-TEMP': -10, 'XBINNING': 1, 'YBINNING': 1} | header).items():
+            if value is not None:
+                hdu.header[key] = value
+        hdu.writeto(folder/f'{name}.fits')
+
+    def until(self, job):
+        for _ in range(400):
+            if not job.running():
+                return job.status()
+            time.sleep(.05)
+        self.fail('The job did not end')
+
+    def prepared(self):
+        cal = self.stacks.calibration(self.lights)
+        self.stacks.prepare(self.lights, cal['dark']['choice'], cal['flat']['choice'])
+        self.assertIsNone(self.until(self.stacks)['error'])
+        return self.stacks.overview(self.lights)['set']
+
+    def digest(self):
+        return {p: hashlib.sha256(p.read_bytes()).hexdigest() for p in self.images.rglob('*') if p.is_file()}
+
+    def test_calibration_is_checked_by_pixel_level(self):
+        cal = self.stacks.calibration(self.lights)
+        darks = {o['name'][:-6]: o for o in cal['dark']['options']}
+        self.assertIn('above the sky', darks['dark']['problem'])
+        self.assertIn('do not record', darks['plain']['problem'])
+        self.assertIsNone(darks['bias']['problem'])
+        self.assertEqual(cal['dark']['choice'], darks['bias']['id'])
+        self.assertEqual([o['name'][:-6] for o in cal['flat']['options']], ['flat'])
+        for wrong in ({'dark': darks['dark']['id']}, {'dark': self.lights[0]}, {'flat': self.ids['red0']}):
+            with self.assertRaises(ValueError):
+                self.stacks.prepare(self.lights, **wrong)
+        self.assertIsNone(self.stacks.overview(self.lights)['set'])
+
+    def test_prepare_once_and_stack_selections(self):
+        before = self.digest()
+        ready = self.prepared()
+        self.assertTrue(ready['ready'])
+        work = Path(ready['work'])
+        job = json.loads((work/'job.json').read_text())['prepare']
+        self.assertEqual(len(job['lights']), 4)
+        self.assertEqual({len(job[k]['files']) for k in ('dark', 'flat', 'flatDark')}, {3})
+        scale = {l['id']: l['scale'] for l in job['lights']}
+        self.assertAlmostEqual(scale[self.ids['light1']]/scale[self.ids['light0']], 2, delta=.1)
+        self.assertNotEqual(job['lights'][0]['id'], self.ids['light1'])
+        self.assertEqual(sorted(p.name for p in work.iterdir() if p.is_dir()), ['registered'])
+        self.stacks.stack(ready['id'], self.lights, 'All')
+        stack = self.until(self.stacks)['stack']
+        weights = {l['id']: l['weight'] for l in json.loads((work/'job.json').read_text())['stack']['lights']}
+        self.assertAlmostEqual(weights[self.ids['light1']]/weights[self.ids['light0']], .25, delta=.03)
+        # The same lights again, in another order: no second run.
+        again = self.stacks.stack(ready['id'], self.lights[::-1], 'Again')
+        self.assertEqual((again['stack'], again['running']), (stack, False))
+        found = self.stacks.overview(self.lights)['set']['stacks']
+        self.assertEqual([(s['label'], s['ids'], s['exists']) for s in found], [('All', self.lights, True)])
+        with self.assertRaises(ValueError):
+            self.stacks.stack(ready['id'], self.lights[:2])
+        self.assertEqual(before, self.digest())
+        # Other calibration frames would make the stacks incomparable.
+        with self.assertRaisesRegex(ValueError, 'Start over'):
+            self.stacks.prepare(self.lights, None, None)
+
+    def test_removing_files(self):
+        ready = self.prepared()
+        work = Path(ready['work'])
+        self.stacks.stack(ready['id'], self.lights)
+        stack = Path(self.stacks.overview(self.lights)['set']['stacks'][0]['path']) if not self.until(self.stacks)['error'] else None
+        self.stacks.remove(ready['id'], 'working')
+        self.assertFalse((work/'registered').exists())
+        self.assertTrue(stack.is_file())
+        with self.assertRaisesRegex(ValueError, 'Prepare them again'):
+            self.stacks.stack(ready['id'], self.lights[:3])
+        self.stacks.prepare(self.lights, *(self.stacks.overview(self.lights)['set']['calibration'][k]['id'] for k in ('dark', 'flat')))
+        self.assertIsNone(self.until(self.stacks)['error'])
+        # A folder that lost its marker is not touched.
+        marker = (work/stacking.MARKER).read_text()
+        (work/stacking.MARKER).unlink()
+        with self.assertRaisesRegex(ValueError, 'not made by AstroVault'):
+            self.stacks.remove(ready['id'], 'all')
+        self.assertTrue(stack.is_file())
+        (work/stacking.MARKER).write_text(marker)
+        self.stacks.remove(ready['id'], 'all')
+        self.assertFalse(work.exists())
+        self.assertIsNone(self.stacks.overview(self.lights)['set'])
+
+    def test_failures(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'unregistered'}):
+            ready = self.prepared()
+        self.assertEqual((len(ready['failed']), len(ready['lights'])), (1, 3))
+        for mode, message in (('error', 'Stacking failed: Something specific'), ('crash', 'ended unexpectedly')):
+            with patch.dict(os.environ, {'FAKE_MODE': mode}):
+                self.stacks.stack(ready['id'], self.lights)
+                self.assertIn(message, self.until(self.stacks)['error'])
+        with patch.dict(os.environ, {'FAKE_MODE': 'hang'}):
+            self.stacks.stack(ready['id'], self.lights)
+            with self.assertRaisesRegex(ValueError, 'already working'):
+                self.stacks.stack(ready['id'], self.lights)
+            with self.assertRaises(ValueError):
+                self.stacks.remove(ready['id'], 'all')
+            while not self.stacks.process:
+                time.sleep(.01)
+            process = self.stacks.process
+            self.stacks.cancel()
+            job = self.until(self.stacks)
+            self.assertEqual((job['cancelled'], job['error']), (True, None))
+            self.assertIsNotNone(process.poll())
+        self.assertEqual(self.stacks.overview(self.lights)['set']['stacks'], [])
+        with patch.dict(os.environ, {'ASTROVAULT_PIXINSIGHT': str(self.root/'nowhere')}):
+            self.assertFalse(self.stacks.overview(self.lights)['pixinsight'])
+            with self.assertRaisesRegex(ValueError, 'not found'):
+                self.stacks.stack(ready['id'], self.lights)
+
+    def test_working_folder(self):
+        for wrong in ('', None, str(self.root/'missing'), str(self.images), str(self.images/'LIGHT-light')):
+            with self.assertRaises(ValueError):
+                self.stacks.set_folder(wrong)
+        other = self.root/'other'
+        other.mkdir()
+        self.stacks.set_folder(str(other))
+        self.assertTrue(Path(self.prepared()['work']).is_relative_to(other))
+        for wrong in ([], None, ['1'], [self.ids['dark0']], [10**9]):
+            with self.assertRaises(ValueError):
+                self.stacks.calibration(wrong)
+
+
+if __name__ == '__main__':
+    unittest.main()

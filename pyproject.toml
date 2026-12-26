@@ -16,4 +16,4 @@ astrovault = "astrovault.__main__:main"
 include = ["astrovault*"]
 
 [tool.setuptools.package-data]
-astrovault = ["static/*", "data/*"]
+astrovault = ["static/*", "data/*", "pixinsight/*"]

@@ -448,6 +448,16 @@ Once the lights are measured, AstroVault predicts the stack of any selection. Li
 
 The prediction adds up the noise of the lights, weighted by (transparency / noise)², and fits the sum of their star profiles. Compared with real test stacks of three luminance and red sessions (seven selections each, simple alignment, no calibration), the predicted score agreed within about 1–5 % for sensible selections and within about 15 % for deliberately poor ones. Satellite trails, outlier rejection, gradients and calibration are not part of it, and your choices are kept in the browser only. Files are never moved or deleted.
 
+#### Test stacks with PixInsight
+
+If PixInsight is installed on the computer running AstroVault, **Best stack** can make real stacks of the selections you play with. AstroVault starts it in the background without a window, in its own instance (slot 9), so your PixInsight settings stay as they are and you can keep working in it.
+
+1. **Set up test stacks…** lists darks, bias frames and flats that fit the lights of the chosen filter, nearest in time first. Headers alone do not reveal every wrong set, so AstroVault also compares pixel levels: a dark that is brighter than the sky of your lights is refused, although its headers may match. Raw flats are calibrated with matching flat darks or bias frames.
+2. **Prepare** calibrates the lights, brings their stars to the same brightness and registers them on the sharpest clear light. This happens once per session and filter. Lights that cannot be registered are named and left out.
+3. **Stack your selection** or **Stack AstroVault's suggestion** integrates that selection. All stacks use the same registered files, the weights of the prediction and the same settings, so they differ only in their lights. A selection that was stacked before is not stacked again.
+
+As an example, 37 lights of 8 megapixels took 25 seconds to prepare and about 7 seconds per stack. The **working folder** needs about 4 bytes per pixel, light and color channel, 1.5 GB in this example; the space is checked first. It must be outside the archive folders. **Remove working files** keeps the stacks, **Start over** deletes both. Archive files are only read. If PixInsight is installed in an unusual place, set `ASTROVAULT_PIXINSIGHT` to its program file. Tested with PixInsight 1.9.6 on Linux.
+
 ### Stacking proposal and AI assistant (v0.13.0)
 
 **Statistics → Review LIGHTS** can propose exclusions: each raw light is compared with the median of lights from the same night, target, filter, exposure and camera, and is proposed for exclusion only when it is a clear outlier and clearly worse (fewer than 70 % of the usual stars, HFR or FWHM over 125 %, eccentricity over 130 %, guiding RMS over 160 %). Groups need at least 5 measured lights. **Include** and **Exclude** overrule any decision and are stored with the stacking set.

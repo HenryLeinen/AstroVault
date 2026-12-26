@@ -35,7 +35,7 @@ async function drawBestStack(reload=false){
  const request=++bestStack.request,ids=bestIds(session);
  if(reload||ids.some(id=>!bestStack.loaded.has(id))){if(!reload)box.innerHTML='<p role="status">Loading measurements…</p>';try{await loadBestValues(session);}catch(error){if(request===bestStack.request)box.innerHTML=`<p role="alert">${esc(error.message)}</p>`;return;}}
  if(request!==bestStack.request||page!=='best-stack'||!$('#best-content'))return;
- const open=$('.best-table')?.open;bestStack.view=null;$('#best-content').innerHTML=bestLights(session)+bestStackList(session);bindBestContent(session);if(open&&$('.best-table'))$('.best-table').open=true;drawMeasuring();}
+ const open=$('.best-table')?.open;bestStack.view=null;$('#best-content').innerHTML=bestLights(session)+'<section class="panel" id="best-pixinsight"></section>'+bestStackList(session);bindBestContent(session);bindStacking();if(open&&$('.best-table'))$('.best-table').open=true;drawMeasuring();}
 function bestMeasureButtons(kind,frames){const open=frames.filter(f=>!bestStack.values.has(f.id)).length;
  return open?`<button class="primary" data-best-measure="${kind}">Measure ${open} ${kind==='lights'?(open===1?'light':'lights'):(open===1?'stack':'stacks')}</button>`:frames.length?`<button data-best-measure="${kind}" data-best-again>Measure again</button>`:'';}
 function bestFailures(frames){const failed=frames.filter(f=>bestStack.values.get(f.id)?.error);return failed.length?`<details class="best-failed"><summary>${failed.length} could not be measured</summary>${failed.map(f=>`<p class="path">${esc(f.path)}<br>${esc(bestStack.values.get(f.id).error)}</p>`).join('')}</details>`:'';}
@@ -114,7 +114,7 @@ function refreshPlay(sweepAgain=true){
  $('#best-curves').innerHTML=path.length?`<h3>Best possible result by number of lights</h3>${bestLine(path.map(p=>({x:p.count,y:p.effective})),{xlabel:'Lights kept',tick:v=>Math.round(v),marks:[...view.rivals.map(r=>({x:r.count,y:r.effective,label:r.label+' · '+r.count+' lights · '+bestMinutes(r.effective)})),...(you.count?[{...point,you:true,label:'You'}]:[])],trail:game.trail.filter(p=>p.goal===bestGoal),band,label:'Best predicted effective exposure for every number of lights'})}<p class="hint"><span class="best-key you"></span> You <span class="best-key"></span> Others · shaded: practically equal to the best</p>${second}`:'';
  $('#best-score').querySelectorAll('[data-best-take]').forEach(b=>b.onclick=()=>takeSelection(b.dataset.bestTake==='all'?null:view.rivals[Number(b.dataset.bestTake)].ids));
  if($('#best-clear-choices'))$('#best-clear-choices').onclick=()=>{game.choices={};playMoved();};
- return you;}
+ drawStackingActions();return you;}
 function playMoved(){const you=refreshPlay(),game=bestGame();if(you?.count){game.trail.push({x:you.count,y:you.effective,goal:bestGoal});if(game.trail.length>30)game.trail.shift();}saveGame();}
 function takeSelection(ids){const game=bestGame(),view=bestStack.view;game.limits={};game.choices={};if(ids)for(const r of view.rows)if(view.usable.has(r.id)&&!ids.includes(r.id))game.choices[r.id]=false;saveGame();drawBestStack();}
 function toggleLight(id){const game=bestGame(),view=bestStack.view;if(!view.usable.has(id))return;const keep=!bestSelection(view).has(id);delete game.choices[id];if(bestSelection(view).has(id)!==keep)game.choices[id]=keep;playMoved();}

@@ -14,6 +14,7 @@ from urllib.parse import urlparse, parse_qs
 from .catalog import Catalog
 from .thumbnails import Thumbnailer
 from .measurements import Measurements
+from .stacking import Stacking
 from .coverage import summarize as catalog_coverage
 from .archive import listing as registered_files
 
@@ -26,6 +27,7 @@ def make_handler(catalog, allowed_hosts=()):
     thumbnailer = Thumbnailer(Path(catalog.db).parent/'thumbnails')
     assistant = Assistant(catalog, thumbnailer)
     measurements = Measurements(catalog)
+    stacking = Stacking(catalog, measurements)
     assistant_busy = threading.Lock()  # One conversation turn at a time: the local model shares one GPU.
     # Catalog-derived responses, keyed by request path and valid until the database changes.
     responses, responses_lock, boot = {}, threading.Lock(), os.urandom(4).hex()
@@ -178,6 +180,8 @@ def make_handler(catalog, allowed_hosts=()):
                     with lock:
                         value=dict(state)
                     return self.respond(200,value)
+                if url.path=='/api/stacking':
+                    return self.respond(200,stacking.status())
                 if url.path=='/api/measure':
                     return self.respond(200,measurements.status())
                 if url.path=='/api/thumbnail':
@@ -200,7 +204,7 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,payload,'image/jpeg')
                 if url.path=='/api/candidates':
                     return self.respond(200,catalog.candidates(int(parse_qs(url.query)['id'][0])))
-                assets={'/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/best-stack.js':'best-stack.js','/best-model.js':'best-model.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/inventory.js':'inventory.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
+                assets={'/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/best-stack.js':'best-stack.js','/best-model.js':'best-model.js','/best-stacking.js':'best-stacking.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/inventory.js':'inventory.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
                 if url.path not in assets:
                     return self.respond(404,{'error':'Not found'})
                 name=assets[url.path]
@@ -255,6 +259,13 @@ def make_handler(catalog, allowed_hosts=()):
                 elif path=='/api/measurements': value=measurements.values(data.get('ids'))
                 elif path=='/api/saved-selections': value=selection.saved_for(catalog,data.get('ids'))
                 elif path=='/api/measure-cancel': value=measurements.cancel()
+                elif path=='/api/stacking': value=stacking.overview(data.get('ids'))
+                elif path=='/api/stacking-calibration': value=stacking.calibration(data.get('ids'))
+                elif path=='/api/stacking-folder': value=stacking.set_folder(data.get('path'))
+                elif path=='/api/stacking-prepare': value=stacking.prepare(data.get('ids'),data.get('dark'),data.get('flat'))
+                elif path=='/api/stacking-stack': value=stacking.stack(data.get('set'),data.get('ids'),data.get('label',''))
+                elif path=='/api/stacking-cancel': value=stacking.cancel()
+                elif path=='/api/stacking-remove': value=stacking.remove(data.get('set'),data.get('what'),data.get('stack'))
                 elif path=='/api/measure':
                     with lock:
                         if state['running']:
