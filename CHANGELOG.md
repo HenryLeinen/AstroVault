@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Best stack**, a new page for one session at a time. As a first step it measures the raw lights and the finished stacks from the pixels: sky background, gradient, noise, star width (FWHM), eccentricity and number of stars, plus the **transparency** of each light, which compares the brightness of the same stars between frames and so reveals clouds and haze. The measurement runs in the background, can be stopped, and is stored in the catalog. Image files and the values recorded by capture software stay unchanged. Image details show the measured values too.
+- The menu scrolls when the window is too low to show all pages.
 - **Guide scopes from PHD2 guide logs.** Image headers rarely name the guide scope, but PHD2 logs the equipment profile, guide camera and focal length of every guiding session. AstroVault reads these logs, matches them with raw lights by time, and lists the profiles under **Guide scopes** and the cameras under **Guide cameras** in Equipment review. Several profiles can be merged into one guide scope. Profiles that guide through the imaging telescope are recognized as off-axis guiding.
 - Logs inside archive folders are found by a scan. For logs kept elsewhere, add their folder under **Settings → Guiding logs (PHD2)**.
 - Sessions & campaigns shows the guide setup of each session. Optical trains are detected per guide setup; existing default trains carry over, and a train that names no guide equipment fits every guide setup.

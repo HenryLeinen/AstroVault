@@ -59,6 +59,8 @@ class Catalog:
                 if name not in columns:c.execute(f'ALTER TABLE frames ADD COLUMN {name} {kind}')
             from .selection import initialize as initialize_selection
             initialize_selection(c)
+            from .measurements import initialize as initialize_measurements
+            initialize_measurements(c)
             c.execute('CREATE TABLE IF NOT EXISTS session_processing(session TEXT,output_id INTEGER REFERENCES frames(id),reviewed_ids TEXT NOT NULL,input_ids TEXT NOT NULL,PRIMARY KEY(session,output_id))')
             c.execute('CREATE TABLE IF NOT EXISTS frame_classifications(frame_id INTEGER PRIMARY KEY REFERENCES frames(id),kind TEXT NOT NULL,stage TEXT NOT NULL)')
             c.execute('CREATE TABLE IF NOT EXISTS catalog_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)')

@@ -46,3 +46,5 @@ button.link{background:none;border:0;padding:0;color:var(--primary);text-decorat
 .fold-section>summary{cursor:pointer}.fold-section>summary h2{display:inline;margin:0 10px 0 4px}.fold-section[open]>summary{margin-bottom:18px}.fold-section:not([open]){padding-block:16px;margin-bottom:12px}
 .coverage-home{font-size:.5em;white-space:nowrap}
 .coverage-toolbar,#review-root .toolbar{align-items:end}.coverage-toolbar input,.coverage-toolbar select{height:40px;font-size:14px;box-sizing:border-box}.coverage-search{flex:1;min-width:200px}
+.best-toolbar{align-items:end}.best-toolbar label:last-child{flex:1;min-width:260px}.best-toolbar select{width:100%}.best-progress{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.best-progress progress{flex:1;min-width:160px}.best-filters button span{opacity:.7;margin-left:4px}.best-table,.best-failed{margin-top:16px}.best-table summary,.best-failed summary{cursor:pointer}
+@media(min-width:701px){aside{display:flex;flex-direction:column}aside nav{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin}aside .local{position:static;padding-top:14px}}

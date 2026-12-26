@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 from .catalog import Catalog
 from .thumbnails import Thumbnailer
+from .measurements import Measurements
 from .coverage import summarize as catalog_coverage
 from .archive import listing as registered_files
 
@@ -24,6 +25,7 @@ def make_handler(catalog, allowed_hosts=()):
     state = {'running':False, 'result':None, 'progress':None}
     thumbnailer = Thumbnailer(Path(catalog.db).parent/'thumbnails')
     assistant = Assistant(catalog, thumbnailer)
+    measurements = Measurements(catalog)
     assistant_busy = threading.Lock()  # One conversation turn at a time: the local model shares one GPU.
     # Catalog-derived responses, keyed by request path and valid until the database changes.
     responses, responses_lock, boot = {}, threading.Lock(), os.urandom(4).hex()
@@ -176,6 +178,8 @@ def make_handler(catalog, allowed_hosts=()):
                     with lock:
                         value=dict(state)
                     return self.respond(200,value)
+                if url.path=='/api/measure':
+                    return self.respond(200,measurements.status())
                 if url.path=='/api/thumbnail':
                     query = parse_qs(url.query)
                     frame_id = int(query['id'][0])
@@ -196,7 +200,7 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,payload,'image/jpeg')
                 if url.path=='/api/candidates':
                     return self.respond(200,catalog.candidates(int(parse_qs(url.query)['id'][0])))
-                assets={'/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/inventory.js':'inventory.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
+                assets={'/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/best-stack.js':'best-stack.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/inventory.js':'inventory.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
                 if url.path not in assets:
                     return self.respond(404,{'error':'Not found'})
                 name=assets[url.path]
@@ -248,6 +252,13 @@ def make_handler(catalog, allowed_hosts=()):
                         if state['running']:
                             return self.respond(409,{'error':'Wait for the current scan before changing settings'})
                         value=catalog.configure(data)
+                elif path=='/api/measurements': value=measurements.values(data.get('ids'))
+                elif path=='/api/measure-cancel': value=measurements.cancel()
+                elif path=='/api/measure':
+                    with lock:
+                        if state['running']:
+                            return self.respond(409,{'error':'Wait for the current scan before measuring images'})
+                        value=measurements.start(data.get('ids'),data.get('again') is True)
                 elif path=='/api/assistant-delete':
                     if assistant_busy.locked():
                         return self.respond(409,{'error':'Wait until the assistant has answered'})

@@ -419,6 +419,24 @@ Lights without an `OBJECT` name are assigned to a target in your archive when th
 
 Scanning commits metadata in batches and shows progress from page load, including the missing-file check and WBPP log phases. While the catalog is built, the page shows **Loading catalog…** with the elapsed time.
 
+### Best stack: measuring a session
+
+**Best stack** works on one session at a time. Choose a target and a session, then select **Measure … lights**. AstroVault reads each image and measures it with the same method, whichever program recorded it:
+
+| Metric | Meaning |
+|---|---|
+| Transparency | Brightness of the same stars compared with the clearest frames of the same filter, exposure and gain (1 = clearest). Clouds and haze lower it. Frames may be shifted or turned, also after a meridian flip. |
+| Sky noise | Pixel scatter around the local sky background |
+| Sky background, gradient | Brightness of the sky including the camera offset, and the difference between its darkest and brightest parts. Raw lights include vignetting. |
+| FWHM, eccentricity | Median width (pixels) and elongation of the brighter, unsaturated stars |
+| Stars | Detected stars without hot pixels |
+
+Levels use a 16-bit scale (0–65,535) for every camera. One-shot-color images are measured in their green pixels. On strongly trailed frames the star values, transparency included, are only approximate.
+
+**Finished stacks** measures the stacked, unprocessed images (master lights) associated with the session, or all stacks of the target. Compare only stacks of the same size and scaling: drizzle, for example, changes star width and noise.
+
+Measuring runs in the background while you use other pages. It needs about 0.5 seconds for a 9-megapixel image and one second for 26 megapixels, up to about 4 GB of memory, and can be stopped at any time. Values are stored in the catalog and measured again only when a file changes. Only XISF and FITS images can be measured. The files are never changed, and recorded metrics are kept separately.
+
 ### Stacking proposal and AI assistant (v0.13.0)
 
 **Statistics → Review LIGHTS** can propose exclusions: each raw light is compared with the median of lights from the same night, target, filter, exposure and camera, and is proposed for exclusion only when it is a clear outlier and clearly worse (fewer than 70 % of the usual stars, HFR or FWHM over 125 %, eccentricity over 130 %, guiding RMS over 160 %). Groups need at least 5 measured lights. **Include** and **Exclude** overrule any decision and are stored with the stacking set.
