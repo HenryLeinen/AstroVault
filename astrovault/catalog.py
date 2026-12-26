@@ -20,7 +20,9 @@ from .coordinates import reference_positions, suggest, separation
 
 DEFAULTS = {'timezone':'Europe/Berlin', 'night_boundary_hour':12, 'campaign_gap_days':1,
             'temperature_tolerance':2.0, 'calibration_age_days':90, 'coordinate_match_degrees':1.0,
-            'home_latitude':None, 'home_longitude':None, 'min_altitude_degrees':20}
+            'home_latitude':None, 'home_longitude':None, 'min_altitude_degrees':20, 'menu':None}
+# Pages of the left menu that can be moved and hidden. Overview is always first, Settings & import always last.
+MENU = {'targets','coverage','sessions','best-stack','gallery','frames','calibration','todo','equipment','trains'}
 FIELDS = 'path image_index image_name kind stage target observed night exposure camera telescope filter gain offset binx biny width height temperature readmode hfr fwhm eccentricity stars guiding_rms metric_meta calibration_meta ra dec coordinate_source train_id raw'.split()
 
 class Catalog:
@@ -418,6 +420,10 @@ class Catalog:
         if not isinstance(s['night_boundary_hour'], int) or not isinstance(s['campaign_gap_days'],int):
             raise ValueError('Night hour and campaign gap must be integers')
         if (s['home_latitude'] is None)!=(s['home_longitude'] is None):raise ValueError('Enter both latitude and longitude, or leave both empty')
+        if s['menu'] is not None:
+            if not isinstance(s['menu'],dict) or set(s['menu'])!={'order','hidden'}:raise ValueError('Invalid menu')
+            for ids in s['menu'].values():
+                if not isinstance(ids,list) or any(not isinstance(i,str) for i in ids) or len(set(ids))!=len(ids) or set(ids)-MENU:raise ValueError('Invalid menu')
         with self.connect() as c:
             c.execute('UPDATE settings SET value=?', (json.dumps(s),))
             if any(s[k] != old_settings[k] for k in ('timezone','night_boundary_hour')):

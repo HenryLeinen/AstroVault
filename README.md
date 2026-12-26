@@ -404,6 +404,10 @@ Open **Settings & import → Appearance → Theme** and choose **Dark**, **Light
 
 The shared palettes live in `astrovault/static/themes.css`; semantic CSS variables also control SVG chart colors. `theme.js` loads before the stylesheets so a saved light preference does not flash the dark palette first. Frontend checks cover preference persistence, system changes, cross-tab updates, unavailable storage and text/chart contrast for both palettes.
 
+### Menu
+
+**Settings & import → Menu** sets which pages the left menu shows and in which order. Drag an item or use its arrows, and clear the check mark to hide it. **Overview** is always first and **Settings & import** always last. Changes apply at once and are saved in the catalog, so every browser shows the same menu; open tabs follow when they reload. Hidden pages keep working: links on other pages still open them. **Reset menu** restores the default.
+
 ### Session contents, WBPP stacks and coordinates (v0.12.0)
 
 **Sessions & campaigns** shows badges for every session and a **Session contents** table; **Contents** and **Campaign contents** open the details. For each session AstroVault lists:

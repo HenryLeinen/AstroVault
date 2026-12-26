@@ -59,6 +59,19 @@ class CatalogTests(unittest.TestCase):
         fits(self.images/'a.fits',**{'DATE-OBS':'2026-10-31T02:00:00Z'})
         self.cat.scan();self.cat.configure({'night_boundary_hour':0});self.cat.scan()
         self.assertEqual(self.cat.frames()[0]['night'],'2026-10-31')
+    def test_menu_is_saved_and_checked(self):
+        import re
+        from astrovault.catalog import MENU
+        page=(Path(__file__).parents[1]/'astrovault/static/index.html').read_text(encoding='utf-8')
+        self.assertEqual(set(re.findall('data-page="([^"]+)"',page.split('</nav>')[0]))-{'overview','settings'},MENU)
+        self.assertIsNone(self.cat.settings()['menu'])
+        menu={'order':['todo','targets'],'hidden':['trains']};self.cat.configure({'menu':menu})
+        self.cat.configure({'campaign_gap_days':2})
+        self.assertEqual(Catalog(self.cat.db).snapshot()['settings']['menu'],menu)
+        for bad in ([],'x',{},{'order':[]},{'order':['settings'],'hidden':[]},{'order':[],'hidden':['overview']},{'order':['todo','todo'],'hidden':[]},{'order':[1],'hidden':[]},{'order':[],'hidden':[[]]}):
+            with self.assertRaises(ValueError):self.cat.configure({'menu':bad})
+        self.assertEqual(self.cat.settings()['menu'],menu)
+        self.assertIsNone(self.cat.configure({'menu':None})['menu'])
     def test_unknown_date_not_invented(self):
         fits(self.images/'a.fits',**{'DATE-OBS':None})
         self.cat.scan(); s=self.cat.snapshot()
