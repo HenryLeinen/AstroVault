@@ -266,6 +266,10 @@ function stack()
    var P = integration( files );
    if ( files.length >= 15 )
       P.rejection = ImageIntegration.Rejection_ESD;
+   // Also rejects the dim edges of satellite and airplane trails, which are no outliers pixel by pixel.
+   P.largeScaleClipHigh = true;
+   P.largeScaleClipHighProtectedLayers = 2;
+   P.largeScaleClipHighGrowth = 4;
    P.normalization = ImageIntegration.Additive; // brightness was matched by the stars before
    P.rejectionNormalization = ImageIntegration.Scale;
    P.weightMode = ImageIntegration.KeywordWeight;

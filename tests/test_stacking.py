@@ -232,6 +232,23 @@ class StackingTests(unittest.TestCase):
             self.until(self.stacks)
             self.assertTrue(all(s['current'] for s in self.stacks.overview(self.lights)['set']['stacks']))
 
+    def test_stacks_with_older_settings_are_made_again(self):
+        ready, some = self.prepared(), self.lights[:3]
+        self.stacks.stack(ready['id'], some, 'You')
+        self.until(self.stacks)
+        old = self.stacks.overview(self.lights)['set']['stacks']
+        self.assertEqual({s['older'] for s in old}, {False})
+        with self.assertRaisesRegex(ValueError, 'current settings'):
+            self.stacks.renew(ready['id'])
+        with patch.object(stacking, 'SETTINGS', 99):
+            self.assertEqual({s['older'] for s in self.stacks.overview(self.lights)['set']['stacks']}, {True})
+            self.stacks.renew(ready['id'])
+            self.assertIsNone(self.until(self.stacks)['error'])
+            new = self.stacks.overview(self.lights)['set']['stacks']
+            self.assertEqual([(s['label'], s['ids'], s['older'], s['current']) for s in new], [('You', some, False, True), ('All lights', self.lights, False, True)])
+            self.assertFalse(any(Path(s['path']).exists() for s in old))
+            self.assertTrue(self.stacks.stack(ready['id'], some)['known'])
+
     def test_a_stack_without_stars(self):
         ready = self.prepared()
         with patch.dict(os.environ, {'FAKE_MODE': 'starless'}):

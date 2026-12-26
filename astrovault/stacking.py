@@ -27,6 +27,7 @@ SLOT = 9                  # PixInsight keeps separate settings per instance, so 
 START_SECONDS = 240       # without a first sign of life PixInsight waits for something, for example a license
 SILENT_SECONDS = 2700     # combining many large frames from a slow disk is the longest step without a report
 FEWEST = 3
+SETTINGS = 2              # increased when stacks are integrated differently; 2 added large-scale rejection
 MARKER = 'astrovault-stacking.json'
 WORKING = ('in', 'masters', 'flats', 'calibrated', 'registered')
 
@@ -299,6 +300,11 @@ class Stacking:
         return sorted(int(i) for i in entry['scales'] if int(i) not in entry.get('failed', []))
 
     @staticmethod
+    def _older(result):
+        """Whether the stack was made with other settings than the ones used now."""
+        return result.get('settings', 1) != SETTINGS
+
+    @staticmethod
     def _measured(result):
         return result.get('measured', {}).get('revision') == measure.REVISION
 
@@ -329,7 +335,7 @@ class Stacking:
             found, everything = self._results(entry['id']), self._everything(entry)
             base = next((r for r in found if r['ids'] == everything and self._measured(r) and 'error' not in r['measured']), None)
             searched = set(self.measurements.trails(ids))
-            stacks = [{**{k: v for k, v in r.items() if k != 'measured'}, 'exists': Path(r['path']).is_file(), 'base': r['ids'] == everything,
+            stacks = [{**{k: v for k, v in r.items() if k != 'measured'}, 'exists': Path(r['path']).is_file(), 'older': self._older(r), 'base': r['ids'] == everything,
                        'measured': self._measured(r), 'current': self._current(r, searched), 'trails': r.get('measured', {}).get('trails'), 'problem': r.get('measured', {}).get('error'),
                        'quality': measure.compare(r['measured'], base['measured']) if base and self._measured(r) and 'error' not in r['measured'] else None} for r in found]
             result['set'] = {'id': entry['id'], 'created': entry['created'], 'calibration': entry['calibration'], 'failed': entry.get('failed', []),
@@ -528,13 +534,25 @@ class Stacking:
         ids = sorted(i for i in set(ids) if str(i) in entry['scales'] and i not in failed)
         if len(ids) < FEWEST:
             raise ValueError(f'At least {FEWEST} registered lights are needed')
-        folder = self._owned(entry)
         everything, results = self._everything(entry), self._results(entry['id'])
-        known = next((r for r in results if r['ids'] == ids and Path(r['path']).is_file()), None)
-        based = any(r['ids'] == everything for r in results)
+        known = next((r for r in results if r['ids'] == ids and not self._older(r) and Path(r['path']).is_file()), None)
+        based = any(r['ids'] == everything and not self._older(r) for r in results)
         if known and based:
             return self.measure(set_id) if not self._current(known, set(self.measurements.trails(ids))) else {'running': False, 'stack': known['id'], 'known': True}
         wanted = ([] if based or ids == everything else [(everything, 'All lights')])+([] if known else [(ids, 'All lights' if ids == everything else label[:80])])
+        return self._integrate(entry, wanted, known['id'] if known else None)
+
+    def renew(self, set_id):
+        """Makes the stacks again that were made with older settings, the stack of all lights first."""
+        entry = self._stored(set_id)
+        everything = self._everything(entry)
+        older = [(r['ids'], r['label']) for r in self._results(entry['id']) if self._older(r)]
+        if not older:
+            raise ValueError('All stacks were made with the current settings')
+        return self._integrate(entry, sorted(older[::-1], key=lambda w: w[0] != everything))
+
+    def _integrate(self, entry, wanted, made=None):
+        folder = self._owned(entry)
         if not folder or not entry.get('ready') or any(not (folder/'registered'/f'{i}.xisf').is_file() for i in {i for w in wanted for i in w[0]}):
             raise ValueError('The registered lights are missing. Prepare them again.')
 
@@ -552,18 +570,21 @@ class Stacking:
                 path.unlink(missing_ok=True)
                 raise
             with self.catalog.connect() as c:
-                # A stack of the same lights whose file is gone is replaced.
-                c.executemany('DELETE FROM stack_results WHERE id=?', [(r['id'],) for r in self._results(entry['id']) if r['ids'] == ids])
+                # Replaces a stack of the same lights whose file is gone or whose settings are older.
+                replaced = [r for r in self._results(entry['id']) if r['ids'] == ids]
+                c.executemany('DELETE FROM stack_results WHERE id=?', [(r['id'],) for r in replaced])
                 c.execute('INSERT INTO stack_results VALUES(?,?,?,?)', (identity, entry['id'], time.time(), json.dumps(
-                    {'ids': ids, 'label': label, 'path': str(path), 'seconds': time.time()-started, 'rejected': result['rejected']})))
+                    {'ids': ids, 'label': label, 'path': str(path), 'seconds': time.time()-started, 'rejected': result['rejected'], 'settings': SETTINGS})))
+            for old in replaced:
+                (folder/'stacks'/f'{old["id"]}.xisf').unlink(missing_ok=True)
             return identity
 
         def work():
-            made = known['id'] if known else None
+            last = made
             for ids, label in wanted:
-                made = make(ids, label)
+                last = make(ids, label)
                 self._judge(entry)
-            return made
+            return last
 
         with self.lock:
             return self._begin('stack', entry, work)
