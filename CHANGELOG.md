@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Meridian flips** in the image statistics: a dashed vertical line in every time series marks when the mount changed sides, taken from the pier side in the image headers. Point at it for the time.
+- **Meridian flips** in the image statistics and on the Best stack page: a dashed vertical line in every time series marks when the mount changed sides, taken from the pier side in the image headers. Point at it for the time.
 
 ## 0.16.0
 
