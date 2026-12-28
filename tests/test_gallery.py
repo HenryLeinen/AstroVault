@@ -164,6 +164,12 @@ class ThumbnailTests(unittest.TestCase):
             data=np.ones(shape,dtype=np.float32)
             image=self.thumbs._display(data,384,'auto');self.assertEqual(image.size,(30,20))
         with self.assertRaisesRegex(ValueError,'finite'):self.thumbs._display(np.full((2,2),np.nan),384,'auto')
+    def test_sky_previews_share_one_background(self):
+        random=np.random.default_rng(1);data=random.normal(0,.0005,(300,400,3))+np.array([.02,.3,.08]);data[140:150,200:210]+=.2;data[:,:40]=0
+        image=np.asarray(self.thumbs._display(data.astype(np.float32),1400,'sky'),dtype=float)
+        background=np.median(image[:,60:],axis=(0,1))
+        self.assertLess(np.ptp(background),6);self.assertTrue((background>35).all() and (background<65).all())
+        self.assertGreater(image[145,205].min(),200);self.assertLess(image[:,:30].max(),5)
     def test_invalid_preview_options(self):
         p=self.root/'x.png';Image.new('RGB',(2,2)).save(p)
         with self.assertRaises(ValueError):self.render(p,size=999999)

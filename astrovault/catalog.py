@@ -23,7 +23,7 @@ DEFAULTS = {'timezone':'Europe/Berlin', 'night_boundary_hour':12, 'campaign_gap_
             'home_latitude':None, 'home_longitude':None, 'min_altitude_degrees':20, 'menu':None, 'measure_new_lights':False}
 TRAIL_UNIT = '0–10'
 # Pages of the left menu that can be moved and hidden. Overview is always first, Settings & import always last.
-MENU = {'targets','coverage','sessions','best-stack','gallery','frames','calibration','todo','equipment','trains'}
+MENU = {'targets','sky','coverage','objects','moving','sessions','best-stack','gallery','frames','calibration','todo','equipment','trains'}
 FIELDS = 'path image_index image_name kind stage target observed night exposure camera telescope filter gain offset binx biny width height temperature readmode hfr fwhm eccentricity stars guiding_rms metric_meta calibration_meta ra dec coordinate_source train_id raw'.split()
 
 class Catalog:
@@ -66,6 +66,10 @@ class Catalog:
             initialize_measurements(c)
             from .stacking import initialize as initialize_stacking
             initialize_stacking(c)
+            from .objects import initialize as initialize_objects
+            initialize_objects(c)
+            from .movers import initialize as initialize_movers
+            initialize_movers(c)
             c.execute('CREATE TABLE IF NOT EXISTS session_processing(session TEXT,output_id INTEGER REFERENCES frames(id),reviewed_ids TEXT NOT NULL,input_ids TEXT NOT NULL,PRIMARY KEY(session,output_id))')
             c.execute('CREATE TABLE IF NOT EXISTS frame_classifications(frame_id INTEGER PRIMARY KEY REFERENCES frames(id),kind TEXT NOT NULL,stage TEXT NOT NULL)')
             c.execute('CREATE TABLE IF NOT EXISTS catalog_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)')

@@ -50,9 +50,9 @@ def executable():
     return shutil.which('PixInsight')
 
 
-def command(program, job):
-    return [program, f'-n={SLOT}', '--automation-mode', '--no-splash', '--default-modules', '--no-startup-scripts',
-            '--no-startup-gui-messages', '--no-startup-check-updates', '--no-focus-stealing', f'-r={SCRIPT},{job}', '--force-exit']
+def command(program, job, script=None, slot=SLOT):
+    return [program, f'-n={slot}', '--automation-mode', '--no-splash', '--default-modules', '--no-startup-scripts',
+            '--no-startup-gui-messages', '--no-startup-check-updates', '--no-focus-stealing', f'-r={script or SCRIPT},{job}', '--force-exit']
 
 
 def environment():

@@ -1,4 +1,6 @@
 """On-demand previews with sampled/mapped scientific data and bounded full decodes."""
+import contextlib
+import time
 import hashlib
 import hmac
 import io
@@ -27,6 +29,7 @@ class Thumbnailer:
             raise ValueError('Preview memory budget must be at least 256 MiB')
         self.memory_bytes = budget * MIB
         self.lock = threading.Lock()  # Serialize potentially expensive source decodes.
+        self.counting,self.asked=threading.Lock(),0
 
     def _check_memory(self, estimated, description):
         if estimated > self.memory_bytes:
@@ -48,14 +51,36 @@ class Thumbnailer:
                     6:Image.Transpose.ROTATE_270,7:Image.Transpose.TRANSVERSE,8:Image.Transpose.ROTATE_90}
         return image.transpose(transforms[orientation]) if orientation in transforms else image
 
-    def render(self, record, size=384, stretch='auto'):
-        if size not in {384,1400} or stretch not in {'auto','linear'}:
+    def _place(self, source, index, mtime, length, size, stretch):
+        key=hashlib.sha256(json.dumps(['preview-v3' if stretch=='sky' else 'preview-v2',str(source),index,mtime,length,size,stretch]).encode()).hexdigest()
+        return self.cache/(key+'.jpg')
+
+    def has(self, frame, size=384, stretch='auto'):
+        """Whether the preview of an unchanged file is stored already; does not touch the file."""
+        return self._place(Path(frame['path']),frame['image_index'],frame['mtime'],frame['size'],size,stretch).exists()
+
+    @contextlib.contextmanager
+    def _turn(self, quiet):
+        """One preview is made at a time. Those made in advance let the ones that somebody waits for go first."""
+        if quiet:
+            while self.asked:time.sleep(.05)
+        else:
+            with self.counting:self.asked+=1
+        try:
+            with self.lock:yield
+        finally:
+            if not quiet:
+                with self.counting:self.asked-=1
+
+    def render(self, record, size=384, stretch='auto', quiet=False):
+        if size not in {384,1400} or stretch not in {'auto','linear','sky'}:
             raise ValueError('Invalid preview options')
         source=Path(record['path']);stat=source.stat()
-        key=hashlib.sha256(json.dumps(['preview-v2',str(source),record['image_index'],stat.st_mtime_ns,stat.st_size,size,stretch]).encode()).hexdigest()
-        cached=self.cache/(key+'.jpg')
+        def place(size):
+            return self._place(source,record['image_index'],stat.st_mtime_ns,stat.st_size,size,stretch)
+        cached=place(size)
         if cached.exists():return cached.read_bytes()
-        with self.lock:
+        with self._turn(quiet):
             if cached.exists():return cached.read_bytes()
             try:
                 import numpy as np
@@ -63,6 +88,7 @@ class Thumbnailer:
             except ImportError as error:
                 raise ValueError('Preview dependencies are missing. Run bash start.sh.') from error
             suffix=source.suffix.lower()
+            wanted,size=size,1400 if stretch=='sky' else size
             if suffix in {'.tif','.tiff'}:
                 image=self._tiff(source,size,stretch)
             elif suffix=='.xisf':
@@ -82,9 +108,16 @@ class Thumbnailer:
                     image=self._display(data,size,stretch,hdu.header.get('BSCALE',1),hdu.header.get('BZERO',0),hdu.header.get('BLANK'))
             else:
                 image=self._raster(source,size,stretch)
-            buffer=io.BytesIO();image.save(buffer,format='JPEG',quality=88);payload=buffer.getvalue()
-            temporary=cached.with_suffix('.tmp');temporary.write_bytes(payload);temporary.replace(cached)
-            return payload
+            def store(image,cached):
+                buffer=io.BytesIO();image.save(buffer,format='JPEG',quality=88);payload=buffer.getvalue()
+                temporary=cached.with_suffix('.tmp');temporary.write_bytes(payload);temporary.replace(cached)
+                return payload
+            if stretch!='sky':return store(image,cached)
+            # The sky page asks for both sizes; reading the file is what takes long.
+            payloads={1400:store(image,place(1400))}
+            image.thumbnail((384,384),Image.Resampling.LANCZOS)
+            payloads[384]=store(image,place(384))
+            return payloads[wanted]
 
     def _raster(self,source,size,stretch):
         import numpy as np
@@ -221,6 +254,18 @@ class Thumbnailer:
             if high<=low:high=low+max(abs(float(low))*1e-6,1)
             arr-=low;arr/=high-low;np.clip(arr,0,1,out=arr)
             arr*=12;np.arcsinh(arr,out=arr);arr/=np.arcsinh(12)
+        elif stretch=='sky':
+            # Every channel gets the same dark background, so that images of different filters and cameras fit together.
+            for plane in ([arr] if arr.ndim==2 else [arr[:,:,i] for i in range(3)]):
+                values=plane[np.isfinite(plane)&(plane!=0)]
+                if not values.size:continue
+                middle=float(np.median(values));spread=1.4826*float(np.median(np.abs(values-middle)));high=float(np.percentile(values,99.95))
+                low=max(middle-2.8*spread,float(values.min()));high=max(high,middle+20*spread)
+                if high<=low:high=low+max(abs(low)*1e-6,1)
+                plane-=low;plane/=high-low;np.clip(plane,0,1,out=plane)
+                level=min(max((middle-low)/(high-low),1e-6),.5);target=.19
+                m=level*(target-1)/((2*target-1)*level-target)  # the midtones transfer function then takes the background to the target
+                plane[...]=(m-1)*plane/((2*m-1)*plane-m)
         else:
             if np.issubdtype(data.dtype,np.integer):
                 bounds=np.iinfo(data.dtype);low=bounds.min*float(bscale)+float(bzero);high=bounds.max*float(bscale)+float(bzero)

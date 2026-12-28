@@ -1,0 +1,17 @@
+'use strict';
+const assert=require('node:assert'),M=require('../astrovault/static/object-marks.js');
+const near=(a,b,e=1e-6)=>assert(Math.abs(a-b)<e,`${a} is not ${b}`);
+const o=(object,x,y,a,b,state='visible')=>({object,x,y,a,b,state});
+const objects=[o('Big',999.5,499.5,[0,-400],[200,0]),o('Faint',300,300,[50,0],[0,50],'not detected'),o('Tiny',1500,200,[2,0],[0,2])];
+assert.deepEqual(M.choose(objects,'nothing','Big'),[]);
+assert.deepEqual(M.choose(objects,'picked','Tiny').map(x=>x.object),['Tiny']);
+assert.deepEqual(M.choose(objects,'visible','Faint').map(x=>x.object),['Big','Tiny','Faint'],'the picked one is always there, on top');
+assert.equal(M.choose(Array.from({length:5000},(_,n)=>o('N'+n,0,0)),'all',null).length,M.LARGEST);
+let [p]=M.place([objects[0]],2000,1000,1000,500,'Big');
+near(p.x,500);near(p.y,250);near(p.rx,200);near(p.ry,100);near(p.turn,-90);near(p.ex,100);near(p.ey,200);assert(p.label.y>450&&p.label.y<500,'the name stands below');
+[p]=M.place([objects[2]],2000,1000,1000,500,'Tiny');assert(p.ring&&p.rx>10,'tiny objects get a ring');
+[p]=M.place([o('No size',10,990,null,null)],2000,1000,1000,500,'No size');assert(p.ring&&p.label.x>20&&p.label.y>0&&p.label.y<p.y,'the name stays in the image');
+[p]=M.place([o('Huge',900,400,[9000,0],[0,9000])],2000,1000,1000,500,'Huge');assert(p.fills&&/fills the image/.test(p.label.text));
+const crowd=M.place([o('A',500,500,[9,0],[0,9]),o('B',504,500,[9,0],[0,9]),o('C',900,500,[9,0],[0,9])],2000,1000,1000,500,'C');assert(crowd[0].label&&!crowd[1].label&&crowd[2].label,'names do not cover each other');
+[p]=M.place([o('Tall',1000,500,[0,480],[200,0])],2000,1000,1000,500,'Tall');assert(p.label.y>480,'the name does not cover the middle');
+console.log('Object mark tests passed');

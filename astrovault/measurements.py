@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import measure, trails
@@ -134,7 +135,9 @@ class Measurements:
                 threading.Thread(target=self._work, args=(waiting, [Path(p) for p in self.catalog.roots()]), daemon=True).start()
             return dict(self.job)
 
-    def _measure(self, row, roots):
+    @contextmanager
+    def decoding(self, row, roots):
+        """The image file, once there is room in memory for its pixels. Everything that reads whole images shares this limit."""
         size = min(int((row['width'] or 6000)*(row['height'] or 4000)), PIXELS)
         with self.room:
             self.room.wait_for(lambda: self.pixels == 0 or self.pixels+size <= PIXELS)
@@ -145,6 +148,14 @@ class Measurements:
                 raise OSError('The file cannot be reached. Is its disk connected?')
             if not any(source.is_relative_to(root) for root in roots):
                 raise OSError('The file is outside the registered archive folders')
+            yield source
+        finally:
+            with self.room:
+                self.pixels -= size
+                self.room.notify_all()
+
+    def _measure(self, row, roots):
+        with self.decoding(row, roots) as source:
             pixels, pattern = measure.load(source, row['image_index'])
             data, stars = measure.measure(pixels, pattern)
             if row['stage'] == 'RAW':
@@ -155,10 +166,6 @@ class Measurements:
                     data['trail'] = None
                 data['trail_revision'] = trails.REVISION
             return data, stars
-        finally:
-            with self.room:
-                self.pixels -= size
-                self.room.notify_all()
 
     def _record(self, row, roots):
         """The database row of one measured image, and what went wrong."""

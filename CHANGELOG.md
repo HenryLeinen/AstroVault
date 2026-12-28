@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Objects in images**, a new page: AstroVault finds the Messier, Caldwell, NGC, IC, Sharpless, Barnard, LDN, LBN and PGC objects in your stacks and checks in the pixels whether each one shows. The results are saved in the catalog database and can be searched by object, type, visibility and target. The image viewer lists the objects of the open image and outlines them in it, and Ask AI can look them up.
+- Stacks without a sky position are solved by PixInsight in the background, offline, with the Gaia files selected in PixInsight. Your images are only read.
+- `--find-objects` and `--object NAME` do the same from the command line.
+- **Moving objects**, a new page: AstroVault compares the raw lights of a session, finds asteroids and comets that move past the stars, and shows each one with its path, speed, sky position and its place in every light. On request, SkyBoT (IMCCE) is asked for the names of known objects. All sessions can be searched in one go, and the viewer circles the objects in each light.
+- **Sky**, a new page: all stacked images at their true place, size and orientation among the stars, to pan and zoom. A click lists every image at that place.
 - **Export for PixInsight** on the Best stack page: saves your selection as a process icon file. Opened in PixInsight, it starts WBPP with exactly these lights and, if you like, the matching calibration frames. Nothing is copied or moved.
 
 ## 0.18.0

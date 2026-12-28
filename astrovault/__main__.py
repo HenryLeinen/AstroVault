@@ -9,6 +9,7 @@ import os
 import socket
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -16,6 +17,9 @@ from .catalog import Catalog
 from .thumbnails import Thumbnailer
 from .measurements import Measurements
 from .stacking import Stacking
+from .objects import Objects
+from .movers import Movers
+from . import skyview
 from .coverage import summarize as catalog_coverage
 from .archive import listing as registered_files
 
@@ -30,6 +34,10 @@ def make_handler(catalog, allowed_hosts=()):
     measurements = Measurements(catalog)
     measurements.busy = lambda: state['running']
     stacking = Stacking(catalog, measurements)
+    objects = Objects(catalog, measurements)
+    assistant.objects = objects
+    movers = Movers(catalog, measurements)
+    previews = skyview.Previews(catalog, thumbnailer)
     assistant_busy = threading.Lock()  # One conversation turn at a time: the local model shares one GPU.
     # Catalog-derived responses, keyed by request path and valid until the database changes.
     responses, responses_lock, boot = {}, threading.Lock(), os.urandom(4).hex()
@@ -182,6 +190,33 @@ def make_handler(catalog, allowed_hosts=()):
                     with lock:
                         value=dict(state)
                     return self.respond(200,value)
+                if url.path=='/api/objects-status':
+                    return self.respond(200,objects.status())
+                if url.path in {'/api/objects','/api/object-images'}:
+                    query={k:v[0] for k,v in parse_qs(url.query).items()}
+                    if url.path=='/api/object-images':
+                        return self.respond(200,objects.images(query['object'],query.get('state','')))
+                    return self.respond(200,objects.query(query.get('q',''),query.get('type',''),query.get('state',''),query.get('target',''),int(query.get('page','0'))))
+                if url.path=='/api/image-objects':
+                    return self.respond(200,objects.image(int(parse_qs(url.query)['id'][0]),outlines=True))
+                if url.path=='/api/sky':
+                    return self.respond(200,skyview.overview(catalog,thumbnailer))
+                if url.path=='/api/sky-status':
+                    return self.respond(200,previews.status())
+                if url.path=='/api/sky-map':
+                    return self.respond(200,(Path(__file__).parent/'data/sky-map.json').read_bytes())
+                if url.path=='/api/moving':
+                    return self.respond(200,movers.overview())
+                if url.path=='/api/moving-session':
+                    return self.respond(200,movers.session(parse_qs(url.query)['session'][0]))
+                if url.path=='/api/moving-marks':
+                    return self.respond(200,movers.marks(int(parse_qs(url.query)['id'][0])))
+                if url.path=='/api/moving-status':
+                    return self.respond(200,movers.status())
+                if url.path=='/api/moving-picture':
+                    query=parse_qs(url.query)
+                    payload=movers.picture(int(query['id'][0]),query.get('kind',['picture'])[0])
+                    return self.respond(200,payload,'image/png') if payload else self.respond(404,{'error':'Not found'})
                 if url.path=='/api/stacking':
                     return self.respond(200,stacking.status())
                 if url.path=='/api/measure-waiting':
@@ -208,7 +243,7 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,payload,'image/jpeg')
                 if url.path=='/api/candidates':
                     return self.respond(200,catalog.candidates(int(parse_qs(url.query)['id'][0])))
-                assets={'/menu.js':'menu.js','/measuring.js':'measuring.js','/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/stack-status.js':'stack-status.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/best-stack.js':'best-stack.js','/best-model.js':'best-model.js','/best-stacking.js':'best-stacking.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/inventory.js':'inventory.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
+                assets={'/menu.js':'menu.js','/measuring.js':'measuring.js','/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/stack-status.js':'stack-status.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/best-stack.js':'best-stack.js','/best-model.js':'best-model.js','/best-stacking.js':'best-stacking.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/objects.js':'objects.js','/object-marks.js':'object-marks.js','/moving.js':'moving.js','/sky.js':'sky.js','/sky-model.js':'sky-model.js','/equipment.js':'equipment.js','/inventory.js':'inventory.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
                 if url.path not in assets:
                     return self.respond(404,{'error':'Not found'})
                 name=assets[url.path]
@@ -264,6 +299,23 @@ def make_handler(catalog, allowed_hosts=()):
                 elif path=='/api/saved-selections': value=selection.saved_for(catalog,data.get('ids'))
                 elif path=='/api/measure-all': value=measurements.measure_waiting()
                 elif path=='/api/measure-all-cancel': value=measurements.cancel_background()
+                elif path=='/api/objects-search':
+                    with lock:
+                        if state['running']:
+                            return self.respond(409,{'error':'Wait for the current scan before searching images for objects'})
+                        if data.get('all') is not True and 'ids' not in data:
+                            raise ValueError('Choose images to search')
+                        value=objects.start(None if data.get('all') is True else data['ids'],data.get('again') is True)
+                elif path=='/api/objects-cancel': value=objects.cancel()
+                elif path=='/api/moving-search':
+                    with lock:
+                        if state['running']:
+                            return self.respond(409,{'error':'Wait for the current scan before searching for moving objects'})
+                        value=movers.start(data.get('session'),data.get('all') is True)
+                elif path=='/api/sky-prepare': value=previews.start(data.get('ids'))
+                elif path=='/api/sky-cancel': value=previews.cancel()
+                elif path=='/api/moving-cancel': value=movers.cancel()
+                elif path=='/api/moving-names': value=movers.names(data.get('session'))
                 elif path=='/api/measure-cancel': value=measurements.cancel()
                 elif path=='/api/stacking': value=stacking.overview(data.get('ids'))
                 elif path=='/api/stacking-calibration': value=stacking.calibration(data.get('ids'))
@@ -341,6 +393,23 @@ def make_handler(catalog, allowed_hosts=()):
                 self.respond(400,{'error':str(e)})
     return Handler
 
+def objects_command(catalog, args):
+    objects=Objects(catalog,Measurements(catalog))
+    if args.find_objects:
+        job=objects.start()
+        try:
+            while job['running']:
+                time.sleep(1)
+                job=objects.job
+                print(f"\r{job['done']} of {job['total']} images",end='',file=sys.stderr,flush=True)
+        except KeyboardInterrupt:
+            objects.cancel()
+            while objects.running(): time.sleep(.2)
+        print(file=sys.stderr)
+        print(json.dumps(objects.status(),indent=2))
+    if args.object:
+        print(json.dumps(objects.images(args.object),indent=2))
+
 def main():
     parser=argparse.ArgumentParser(description='AstroVault local astrophotography web catalog')
     parser.add_argument('--host','--bind',default=os.environ.get('ASTROVAULT_HOST','0.0.0.0'),
@@ -350,8 +419,12 @@ def main():
     parser.add_argument('--port',type=int,default=8787)
     parser.add_argument('--db',default=str(Path(os.environ.get('XDG_DATA_HOME',str(Path.home()/'.local/share')))/'astrovault/catalog.sqlite3'))
     parser.add_argument('--scan',action='store_true',help='Scan registered roots and exit')
+    parser.add_argument('--find-objects',action='store_true',help='Search all stacked lights that were not searched yet for catalog objects, and exit')
+    parser.add_argument('--object',metavar='NAME',help='Print the images that contain a catalog object, for example "NGC 5473", and exit')
     args=parser.parse_args()
     catalog=Catalog(args.db)
+    if args.find_objects or args.object:
+        return objects_command(catalog,args)
     if args.scan:
         print(json.dumps(catalog.scan(),indent=2))
         return

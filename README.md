@@ -295,6 +295,55 @@ Matching uses the exact reported equipment combination, including which componen
 
 **Remove train** on a saved optical train deletes it after a confirmation. Its images become unassigned and its default rules are deleted; image files and other trains are not changed. Assign the images to another train in Sessions & campaigns, or choose a new default.
 
+### Objects in images
+
+**Objects in images** answers which objects your stacks contain, including those you did not aim at. **Search stacks** goes through all stacked lights in XISF or FITS format that were not searched yet; the image viewer searches a single light, stack or processed XISF/FITS image.
+
+1. The sky position comes from the astrometric solution in the file. Without one, PixInsight's image solver finds it, offline, with the Gaia DR3 or DR3/SP files selected in PixInsight's Gaia process. `ASTROVAULT_GAIA` names another folder with these files, `ASTROVAULT_PIXINSIGHT` another PixInsight program. Without PixInsight or Gaia files these images keep waiting.
+2. All bundled objects in the field are listed: Messier, Caldwell, NGC, IC, Sharpless, Barnard, LDN, LBN, and PGC galaxies from about 0.5 arcminutes. Names of the same object are merged (M 101 = NGC 5457 = PGC 50063).
+3. Each object is compared with up to 32 places around it. **Visible** stands out clearly, **uncertain** weakly, **not detected** not at all. **Not measured** objects are too large for the image, have their center outside it, or have no size in the catalogs. About 2% of empty places look visible by chance, and faint, extended nebulae are easily missed.
+
+Choosing an image under **Show images** opens it with the object outlined at its catalog size and tilt; tiny objects get a ring with a crosshair. The outline stays while you step to the next image. **Mark** in the viewer also outlines all visible objects or all objects, and a click on a name in the list below the image marks that object.
+
+Results are stored per image and repeated only when the file changes. They can be used outside the browser as well:
+
+```bash
+.venv/bin/python -m astrovault --find-objects
+.venv/bin/python -m astrovault --object "NGC 5473"
+```
+
+In the database, the view `object_sightings` has one row per object and image:
+
+```sql
+SELECT object, title, target, night, path FROM object_sightings
+WHERE type = 'galaxy' AND state = 'visible' ORDER BY contrast DESC;
+```
+
+Pixel positions `x`, `y` count from 0 at the first stored pixel. `tools/build_sky_objects.py` rebuilds the bundled object list.
+
+### Sky
+
+**Sky** shows all stacked images with a known sky position at their true place, size and orientation, in front of the bright stars and constellations. Drag to move and scroll or pinch to zoom; the arrow keys, **+** and **−** work as well. **Go to** jumps to a target, **Filter** shows the stacks of one filter only.
+
+Where images overlap, smaller fields lie on top of larger ones, and among fields of similar size color images and long exposures come first. Click a place to list every image there. Choosing one puts it on top; **Open image** shows it in the viewer.
+
+The positions come from **Objects in images**: search your stacks there first. Stacks without a solution and fields wider than 60° are left out. The first view of a place takes a few seconds per image, because the stacks have to be read; the previews are kept. Until then an image shows as a pale blue area, and a reddish one could not be read. AstroVault prepares the best image of every target in the background as soon as you open the page; **Prepare all in the background** does the same for the others. Drizzled stacks lie below normal ones of the same field, because they take much longer to read and look the same at this size. For this page every color channel gets the same dark background, so colors are balanced for display only.
+
+### Moving objects
+
+**Moving objects** searches the raw lights of one session for asteroids and comets. Choose a session and select **Search lights**; at least 6 lights in XISF or FITS format with their time are needed, and lights of different filters are used together. Every light is read twice, which takes one to a few minutes. The files are only read.
+
+1. All point sources of each light are found, and the lights are aligned by their stars, also after a meridian flip.
+2. Sources that stay in place on the sky are stars, those that stay in place on the sensor are defects. Sources that move steadily along a line form a track.
+3. Each track is checked in the pixels: added up along the track, the lights must show a dot, not a streak, in every third of the night. Its place must lie in the frame in at least half of the lights; otherwise a star that drifts into the image would look like a moving object. Lights in which the track passes a star do not count.
+4. The sky position comes from one light, solved as described above. Without one, speeds are given in pixels.
+
+In tests with artificial asteroids in real lights, those with a signal of 6 σ or more in a single light were nearly all found in a normal star field. In a dense Milky Way field, all with 12 σ and about half of those with 8 σ were found. Not found are objects that move less than 8 pixels during the session or more than about 12 pixels during one exposure, and extended comets without a bright center. A single track may still be a coincidence, so look at its pictures.
+
+Without a chosen session, the page lists everything found so far, and **Search … more sessions** goes through all sessions that were not searched yet. The image viewer circles the moving objects of a light; **Mark moving objects** turns the circles off.
+
+**Look up names online** asks the [SkyBoT](https://ssp.imcce.fr/webservices/skybot/) service of the IMCCE (Paris Observatory) which known objects were in the field. This is the only step that uses the Internet, and it runs only when you select it. It sends the center and radius of the field and one time, not your images or your location. A name is given if place and motion both fit.
+
 ### Catalog coverage
 
 The new **Catalog coverage** page lists all numbered entries for the selected catalog, in numeric order, with processed-image covers for entries already present in your archive. Unimaged entries have placeholders. The full list is paged in groups of 48 and can be searched or filtered to imaged/missing entries. The header always reports the full catalog's entry count, imaged-entry count and coverage percentage, independently of these display filters:

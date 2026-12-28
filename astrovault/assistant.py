@@ -91,6 +91,13 @@ TOOLS = [
      'parameters': {'type': 'object', 'properties': {'target': {'type': 'string'}, 'night': {'type': 'string', 'description': 'YYYY-MM-DD'}}, 'required': ['target', 'night']}},
     {'name': 'session_contents', 'description': 'What belongs to an observing session: the calibration used or matched for its lights (flats per filter, darks per exposure, bias) with how certain each match is, the stacked masters made from its lights with their integration, processed results, WBPP logs and open warnings.',
      'parameters': {'type': 'object', 'properties': {'target': {'type': 'string'}, 'night': {'type': 'string', 'description': 'YYYY-MM-DD'}}, 'required': ['target', 'night']}},
+    {'name': 'find_objects', 'description': 'Which catalog objects (galaxies, nebulae, clusters; names such as M 101, NGC 5473, Sh2-155) lie in the stacked images, and in which images. '
+     'Give object to list its images, frame_id to list the objects of one image, or only type/state/target to browse. State: visible (stands out in the pixels), uncertain, '
+     'not detected, or not measured (in the field, but too large or without a known size). Only images searched for objects are covered.',
+     'parameters': {'type': 'object', 'properties': {'object': {'type': 'string', 'description': 'Name of the object'}, 'frame_id': {'type': 'integer'},
+                                                       'type': {'type': 'string', 'description': 'For example galaxy, nebula, dark nebula, open cluster, globular cluster, planetary nebula'},
+                                                       'state': {'type': 'string', 'description': 'visible, uncertain, not detected or not measured'},
+                                                       'target': {'type': 'string', 'description': 'Part of the target name of the images'}}}},
     {'name': 'look_at_frame', 'description': 'Look at an auto-stretched preview image of a frame. Use this to answer what an image shows or whether it has visible problems.',
      'parameters': {'type': 'object', 'properties': {'frame_id': {'type': 'integer'}}, 'required': ['frame_id']}},
 ]
@@ -145,6 +152,7 @@ class Assistant:
         self.catalog = catalog
         self.thumbnailer = thumbnailer
         self.model = MODEL or PREFERRED[0]
+        self.objects = None
 
     # --- Ollama -------------------------------------------------------------
     def status(self):
@@ -368,7 +376,7 @@ class Assistant:
             raise ValueError(f'Unknown option(s) {", ".join(sorted(set(args) - set(schema)))} for {name}. Allowed: {", ".join(schema) or "none"}')
         tools = {'archive_overview': self.archive_overview, 'list_targets': self.list_targets, 'list_sessions': self.list_sessions,
                  'find_frames': self.find_frames, 'frame_details': self.frame_details, 'assess_session': self.assess_session,
-                 'session_contents': self.session_contents}
+                 'session_contents': self.session_contents, 'find_objects': self.find_objects}
         if name == 'look_at_frame':
             return self.look_at_frame(args)
         if name not in tools:
@@ -478,6 +486,25 @@ class Assistant:
         return {'target_matches': sorted({f.get('target') or '' for f in rows}), 'lights': len(rows),
                 'compared': sum(1 for f in rows if result[f['id']]['compared']), 'proposed_exclusions': len(flagged), 'frames': flagged[:40],
                 'note': 'Comparison is within the same night, filter, exposure and camera. Frames without metrics cannot be judged; visual problems need look_at_frame.'}
+
+    def find_objects(self, args):
+        if self.objects is None:
+            raise ValueError('The object search is not available')
+        if args.get('frame_id') is not None:
+            found = self.objects.image(args['frame_id'])
+            if not found['searched']:
+                return {'searched': False, 'note': found.get('error') or 'This image was not searched for objects yet. The user can start the search on the page Objects in images.'}
+            rows = [o for o in found['objects'] if (not args.get('type') or o['type'] == args['type']) and (not args.get('state') or o['state'] == args['state'])]
+            return {'searched': True, 'objects_in_image': len(rows), 'states': dict(Counter(o['state'] for o in rows)),
+                    'objects': [{k: o[k] for k in ('object', 'title', 'type', 'state') if o[k]} for o in rows[:40]]}
+        status = self.objects.status()
+        out = {'images_searched': status['searched'], 'images_not_searched': status['waiting']+status['unsolved']}
+        found = self.objects.query(args.get('object') or '', args.get('type') or '', args.get('state') or '', args.get('target') or '')
+        out |= {'matching_objects': found['total'], 'objects': [{k: o[k] for k in ('object', 'title', 'type', 'images', 'visible') if o[k] is not None} for o in found['objects'][:25]]}
+        if args.get('object'):
+            rows = [r for r in self.objects.images(args['object'], args.get('state') or '')['images'] if _match(r['target'], args.get('target'))]
+            out['images'] = [{'frame_id': r['frame_id'], 'object': r['object'], 'target': r['target'], 'night': r['night'], 'filter': r['filter'], 'state': r['state']} for r in rows[:25]]
+        return out
 
     def session_contents(self, args):
         night = args.get('night')
