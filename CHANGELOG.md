@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.19.0
 
 - **Objects in images**, a new page: AstroVault finds the Messier, Caldwell, NGC, IC, Sharpless, Barnard, LDN, LBN and PGC objects in your stacks and checks in the pixels whether each one shows. The results are saved in the catalog database and can be searched by object, type, visibility and target. The image viewer lists the objects of the open image and outlines them in it, and Ask AI can look them up.
 - Stacks without a sky position are solved by PixInsight in the background, offline, with the Gaia files selected in PixInsight. Your images are only read.
