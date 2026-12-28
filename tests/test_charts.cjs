@@ -45,3 +45,19 @@ assert.match(charts.scatter(run,'hfr','timeline',{flips:[flip]}),/class="flip-li
 assert.doesNotMatch(charts.scatter(run.slice(0,2),'hfr','timeline',{flips:[flip]}),/flip-line/);
 assert.doesNotMatch(charts.scatter(run,'hfr','distribution',{flips:[flip]}),/flip-line/);
 assert.doesNotMatch(charts.scatter(run,'hfr','timeline',{flips:[{...flip,target:'<u>'}]}),/<u>/);
+
+// Frame series: numbered in order of time over all shown lights, so gaps between nights take no room.
+const later={night:'2026-11-05',observed:'2026-11-05T20:00:00Z'},nights=[{...run[2],...later,id:20},run[1],run[0],run[2],fixture(9,{path:'/z.fits',observed:null,night:null,hfr:9})];
+const order=charts.sequence(nights);
+assert.deepEqual([1,3,8,20,9].map(id=>order.number.get(id)),[1,2,3,4,5]);
+assert.deepEqual(order.nights,[{night:'2026-10-30',from:1,to:3},{night:'2026-11-05',from:4,to:4},{night:'Undated',from:5,to:5}]);
+assert.equal(order.place(flip.time),2.5);assert.equal(order.place(0),null);assert.equal(order.place(Date.parse('2027-01-01')),null);
+const bySeries=charts.scatter(nights,'hfr','series',{flips:[flip]}),cx=[...bySeries.matchAll(/data-frame-id="(\d+)" cx="([\d.]+)"/g)].sort((a,b)=>a[2]-b[2]);
+assert.deepEqual(cx.map(m=>m[1]),['1','3','8','20','9']);
+const steps=cx.slice(1).map((m,i)=>m[2]-cx[i][2]);for(const step of steps)assert.ok(Math.abs(step-steps[0])<1e-6);
+assert.match(bySeries,/versus frame number/);assert.match(bySeries,/frame 4 of 5/);assert.match(bySeries,/flip-line/);assert.equal((bySeries.match(/chart-night/g)||[]).length,3);assert.doesNotMatch(bySeries,/NaN|Infinity|Acquisition time/);
+// Unmeasured lights keep their number, one night needs no separators, one light works.
+assert.match(charts.scatter([run[0],{...run[1],hfr:null},run[2]],'hfr','series'),/frame 3 of 3/);
+assert.doesNotMatch(charts.scatter(run,'hfr','series'),/chart-night/);assert.doesNotMatch(charts.scatter([run[0]],'hfr','series'),/NaN|Infinity/);
+assert.match(charts.scatter(run,'hfr','series',{thresholds:[{metric:'hfr',unit:'as recorded',filter:'Ha',direction:'maximum',value:3}]}),/data-axis="y"/);
+for(const n of [1,2,5,7,61,365,12858]){const t=charts.numberTicks(n);assert.ok(t[0]===1&&t.at(-1)<=n&&t.length<=8&&new Set(t).size===t.length,n+': '+t);}

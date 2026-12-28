@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Frame series**, a third plot type in the image statistics: the lights are numbered in order of time, so the hours or days between sessions take no room. Dates and separators mark the nights, and limits and meridian flips work as in the time series.
+
 ## 0.17.0
 
 - **Meridian flips** in the image statistics and on the Best stack page: a dashed vertical line in every time series marks when the mount changed sides, taken from the pier side in the image headers. Point at it for the time.
