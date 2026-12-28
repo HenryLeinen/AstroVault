@@ -205,7 +205,8 @@ class AssistantTests(unittest.TestCase):
         finally: fake.close()
 
     def test_installed_preferred_model_is_used_unless_one_is_configured(self):
-        for installed, configured, expected in [(['qwen3-vl:8b', 'qwen3-vl:8b-instruct'], None, 'qwen3-vl:8b-instruct'),
+        for installed, configured, expected in [(['qwen3-vl:8b-instruct', 'qwen3.5:9b'], None, 'qwen3.5:9b'),
+                                                (['qwen3-vl:8b', 'qwen3-vl:8b-instruct'], None, 'qwen3-vl:8b-instruct'),
                                                 (['qwen3-vl:8b'], None, 'qwen3-vl:8b'),
                                                 (['qwen3-vl:8b', 'qwen3-vl:8b-instruct'], 'qwen3-vl:8b', 'qwen3-vl:8b')]:
             fake = FakeOllama([{'role': 'assistant', 'content': 'ok'}], installed)
@@ -218,9 +219,24 @@ class AssistantTests(unittest.TestCase):
         fake = FakeOllama([], ['llava:7b'])
         try:
             with mock.patch.object(assistant, 'OLLAMA_URL', fake.url), mock.patch.object(assistant, 'MODEL', None):
-                self.assertIn('ollama pull qwen3-vl:8b-instruct', self.ai.status()['error'])
+                self.assertIn('ollama pull qwen3.5:9b', self.ai.status()['error'])
                 with self.assertRaises(ValueError): self.ai.chat({'question': 'hi'}, lambda e: None)
         finally: fake.close()
+
+    def test_two_targets_in_one_night_count_as_one_observing_night(self):
+        fits(self.root / 'second.fits', FILTER='Ha', OBJECT='M 27', **{'DATE-OBS': '2025-08-01T23:30:00'})
+        self.cat.scan()
+        result, _ = self.ai.run_tool('list_sessions', {'night_from': '2025-08', 'night_to': '2025-08', 'limit': 1})
+        self.assertEqual((result['matching_sessions'], result['observing_nights'], len(result['sessions'])), (2, 1, 1))
+
+    def test_reasoning_is_only_requested_when_configured(self):
+        for think in (None, True, False):
+            fake = FakeOllama([{'role': 'assistant', 'content': 'ok'}])
+            try:
+                with mock.patch.object(assistant, 'OLLAMA_URL', fake.url), mock.patch.object(assistant, 'THINK', think):
+                    self.ai.chat({'question': 'hi'}, lambda e: None)
+            finally: fake.close()
+            self.assertEqual(fake.requests[0].get('think'), think)
 
     def test_http_stream_and_single_turn_lock(self):
         from astrovault.__main__ import make_handler

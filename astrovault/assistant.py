@@ -21,8 +21,9 @@ from .proposal import propose
 
 OLLAMA_URL = os.environ.get('ASTROVAULT_OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
 MODEL = os.environ.get('ASTROVAULT_AI_MODEL') or None  # None: the first installed of PREFERRED
-# The instruct variant answers about 4x faster than the thinking variant and was as accurate on archive questions.
-PREFERRED = ('qwen3-vl:8b-instruct', 'qwen3-vl:8b')
+PREFERRED = ('qwen3.5:9b', 'qwen3-vl:8b-instruct', 'qwen3-vl:8b')
+# 'on' or 'off' for models that can reason before they answer; anything else keeps the model's own default.
+THINK = {'on': True, 'off': False}.get(os.environ.get('ASTROVAULT_AI_THINK', '').lower())
 CONTEXT = int(os.environ.get('ASTROVAULT_AI_CONTEXT', '16384'))
 MAX_STEPS = 8
 MAX_RESULT = 6000
@@ -68,7 +69,8 @@ TOOLS = [
     {'name': 'list_targets', 'description': 'Targets with raw light integration, frame count, filters, number of nights and first/last night. Sorted by integration.',
      'parameters': {'type': 'object', 'properties': {'name_contains': {'type': 'string', 'description': 'Case-insensitive part of the target name, e.g. "M 31" or "Veil"'},
                                                        'limit': {'type': 'integer', 'description': 'Maximum targets, default 25'}}}},
-    {'name': 'list_sessions', 'description': 'Observing sessions (one target on one night with one optical train): light count, integration and median quality metrics.',
+    {'name': 'list_sessions', 'description': 'Observing sessions (one target on one night with one optical train): light count, integration and median quality metrics. '
+     'Also returns observing_nights, the number of different nights: use it for "how many nights", because one night can hold several sessions.',
      'parameters': {'type': 'object', 'properties': {'target': {'type': 'string', 'description': 'Part of the target name'},
                                                        'night': {'type': 'string', 'description': 'One observing night, YYYY-MM-DD'},
                                                        'night_from': {'type': 'string', 'description': 'YYYY-MM-DD or YYYY-MM'},
@@ -161,6 +163,8 @@ class Assistant:
     def _stream(self, messages):
         body = {'model': self.model, 'messages': messages, 'stream': True, 'tools': [{'type': 'function', 'function': t} for t in TOOLS],
                 'options': {'temperature': 0.2, 'num_ctx': CONTEXT, 'num_predict': MAX_OUTPUT}}
+        if THINK is not None:
+            body['think'] = THINK
         request = urllib.request.Request(OLLAMA_URL + '/api/chat', json.dumps(body).encode(), {'Content-Type': 'application/json'})
         try:
             response = urllib.request.urlopen(request, timeout=600)
@@ -408,7 +412,7 @@ class Assistant:
             metrics = {k: _num(v.get('median')) for k, v in (s.get('metrics') or {}).items() if isinstance(v, dict) and v.get('median') is not None}
             out.append({'target': s['target'], 'night': s.get('night'), 'train': s.get('train'), 'lights': s.get('count'),
                         'hours': _hours(s.get('exposure') or 0), 'median_metrics': metrics})
-        return {'matching_sessions': len(sessions), 'sessions': out}
+        return {'matching_sessions': len(sessions), 'observing_nights': len({s['night'] for s in sessions if s.get('night')}), 'sessions': out}
 
     def find_frames(self, args):
         kind = (args.get('kind') or 'LIGHT').upper()
