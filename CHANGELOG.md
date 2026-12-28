@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0
 
 - **Meridian flips** in the image statistics and on the Best stack page: a dashed vertical line in every time series marks when the mount changed sides, taken from the pier side in the image headers. Point at it for the time.
 - **Ask AI** and the equipment suggestions use `qwen3.5:9b` when it is installed, otherwise `qwen3-vl:8b-instruct` or `qwen3-vl:8b` as before. `ASTROVAULT_AI_THINK=on` or `off` sets whether the model reasons before it answers.
