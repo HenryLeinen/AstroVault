@@ -20,4 +20,17 @@ assert.equal(c.campaignBadges({stacks:[],processed:[{level:'confirmed'},{level:'
 assert.equal(c.needsAttention({warnings:[]}),false);
 assert.equal(c.needsAttention(session),true);
 assert.deepEqual(c.badges(null),[]);
+// Stacking status: one row per target, open hours only, and the worst evidence per filter.
+const night=(target,night,state,filters,open_seconds)=>({target,night,exposure:3600,stacking:{state,filters,open_seconds}});
+const list=[night('M 5','2026-01-02','none',{L:'none'},3600),night('M 5','2026-01-01','partial',{L:'none',R:'stacked'},1800),night('M 31','2026-02-01','none',{L:'none'},7200),
+ night('M 31','2025-02-01','stacked',{L:'stacked'},0),night('M 101','2026-03-01','skipped',{L:'none'},3600),night('M 101','2026-03-02','possible',{L:'possible'},0)];
+const groups=c.stackGroups(list,'open','hours');
+assert.deepEqual(groups.map(g=>[g.target,g.sessions.length,g.seconds,g.first,g.last,g.elsewhere]),[['M 31',1,7200,'2026-02-01','2026-02-01',true],['M 5',2,5400,'2026-01-01','2026-01-02',false]]);
+assert.deepEqual(groups[1].filters,{L:'none',R:'stacked'});
+assert.deepEqual(c.stackGroups(list,'all','name').map(g=>g.target),['M 5','M 31','M 101']);
+assert.deepEqual(c.stackGroups(list,'all','date').map(g=>g.target),['M 101','M 31','M 5']);
+assert.deepEqual(c.stackGroups(list,'skipped','hours').map(g=>[g.target,g.seconds]),[['M 101',3600]]);
+for(const [key] of c.STACK_FILTERS)assert.ok(key==='open'||key==='all'||c.stackState(key).label!==key);
+assert.equal(c.stackMatches({},'open'),false);
+assert.deepEqual([['none','done'],['possible','dismissed'],['partial','open'],['none'],['stacked','dismissed']].map(a=>c.stackDecided(...a)),['marked','skipped','partial','none','stacked']);
 console.log('contents model ok');

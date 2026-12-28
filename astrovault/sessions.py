@@ -402,6 +402,7 @@ class Associator:
             warnings.append(f'{len(conflicts)} frames point closer to another target: ' + ', '.join(sorted({c["nearest"] for c in conflicts})))
         stacked = set().union(*(set(st['input_ids']) for st in documented)) & ids
         return {'ref': ref, 'calibration_status': status, 'stacked_frames': len(stacked),
+                'stacked_filters': sorted({self.valid[i]['filter'] or 'Unknown filter' for i in stacked}),
                 'stacked_integration_seconds': _seconds(sum(self.valid[i]['exposure'] or 0 for i in stacked)) if stacked else None, 'calibration': calibration, 'stacks': stacks,
                 'multiple_stacks': multiple, 'processed': [self._processed_entry(f, 'confirmed') for f in proven],
                 'target_processed': [self._processed_entry(f, 'target') for f in target_level], 'logs': logs,

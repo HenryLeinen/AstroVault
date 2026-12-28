@@ -770,6 +770,9 @@ class Catalog:
         task.update(status=state,notes=notes)
         with self.connect() as c:c.execute('INSERT INTO todo_state VALUES(?,?,?,?) ON CONFLICT(key) DO UPDATE SET status=excluded.status,notes=excluded.notes,task=excluded.task',(task['key'],state,notes,json.dumps(task)))
         return task
+    def decide_stacking(self,data):
+        from .stack_status import decide
+        return decide(self,data)
     def train_defaults(self):
         with self.connect() as c:
             return [dict(r) for r in c.execute('SELECT * FROM train_defaults')]
@@ -1019,8 +1022,12 @@ class Catalog:
             return guides[key]
         for g in sess:g['guiding']=sorted({guide(by_id[i]) for i in g['frame_ids'] if by_id[i]['guide_profile']})
         evidence=associate(rows,sess,campaigns,self.links(),self.stack_logs(),settings,self.roots(),source_map,members)
-        return {'stack_logs':evidence['logs'],'equipment':detected(rows,self.trains(),self.train_defaults(),aliases,sensors,moves,known_equipment,splits),'guide_logs':self.guide_logs(),'quality_exports':self.quality_exports(),'settings':self.settings(),'roots':self.roots(),'trains':self.trains(),'frames':rows,'links':self.links(),'processing_records':self.processing_records(),
+        value={'stack_logs':evidence['logs'],'equipment':detected(rows,self.trains(),self.train_defaults(),aliases,sensors,moves,known_equipment,splits),'guide_logs':self.guide_logs(),'quality_exports':self.quality_exports(),'settings':self.settings(),'roots':self.roots(),'trains':self.trains(),'frames':rows,'links':self.links(),'processing_records':self.processing_records(),
                 'targets':list(targets.values()),'sessions':sorted(sess,key=lambda x:x['night'],reverse=True),'campaigns':campaigns,
                 'stats':{'exposure':sum(r['exposure'] or 0 for r in lights),'raw_lights':len(lights),'sessions':len(sess),
                          'nights':len({r['night'] for r in lights if r['night']}),'targets':len(targets),'years':years,'monthly':monthly_summary(lights),
                          'missing_dates':sum(not r['night'] for r in lights),'metrics':{k:metric(lights,k) for k in [*METRICS,'trail']}}}
+        from .stack_status import annotate
+        with self.connect() as c:decisions=dict(c.execute("SELECT key,status FROM todo_state WHERE key LIKE 'stack-%'").fetchall())
+        annotate(value,source_map,decisions)
+        return value

@@ -29,15 +29,12 @@ def generated(snapshot,settings):
         task={'key':key(kind,fields.get('session') or fields.get('target') or fields.get('frame_ids')),
               'type':kind,'title':title,'notes':'','status':'open','manual':False}|fields
         tasks.append(task)
-    from .processing import completed, output
-    confirmed_sources=completed(snapshot)
+    from .processing import output
+    from .stack_status import OPEN,task as stack_task
     for session in snapshot['sessions']:
         ids=session['frame_ids'];ref=session_ref(session);lights=[valid[i] for i in ids if i in valid]
-        missing=[i for i in ids if i not in confirmed_sources]
-        if missing:
-            existing=[f['id'] for f in valid.values() if output(f) and (f.get('display_target') or f['target'])==session['target']]
-            add('stack','Assign existing processing output to session' if existing else 'Stack session / record processing output',session=ref,target=session['target'],frame_ids=ids,existing_outputs=existing,
-                detail=(f'{len(existing)} stacked/processed images are already registered for this target. Confirm the sessions and calibration actually used. ' if existing else '')+f"{session['night']} · {session['train']} · {len(missing)} of {len(ids)} lights have no confirmed derived processed output. A cover alone does not prove this session was stacked.")
+        if session['stacking']['evidence'] in OPEN:
+            add('stack',**stack_task(session,[f['id'] for f in valid.values() if output(f) and (f.get('display_target') or f['target'])==session['target']]))
         bad=[];counts={};measured=0
         for frame in lights:
             reasons=[];has_metric=False

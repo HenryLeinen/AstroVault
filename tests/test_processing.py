@@ -12,7 +12,7 @@ class ProcessingTests(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name);self.cat=Catalog(self.root/'db');self.cat.add_root(self.root)
         for name,date in [('light1','2026-10-30T23:00:00'),('light2','2026-10-31T23:00:00')]:fits(self.root/(name+'.fits'),**{'DATE-OBS':date})
         fits(self.root/'output.fits',AVSTAGE='PROCESSED')
-        fits(self.root/'stack.fits',AVSTAGE='MASTER')
+        fits(self.root/'stack.fits',AVSTAGE='MASTER',**{'DATE-OBS':'2026-12-01T23:00:00'}) # Another night, so it suggests nothing.
         fits(self.root/'masterDark.fits',IMAGETYP='MASTER DARK')
         fits(self.root/'flat.fits',IMAGETYP='FLAT')
         self.cat.scan();self.frames={Path(f['path']).name:f for f in self.cat.frames()}
@@ -22,7 +22,7 @@ class ProcessingTests(unittest.TestCase):
     def test_existing_outputs_require_exact_session_confirmation(self):
         self.assertEqual(len(self.stack_tasks()),2)
         self.assertTrue(all(t['existing_outputs'] for t in self.stack_tasks()))
-        self.assertTrue(all(t['title']=='Assign existing processing output to session' for t in self.stack_tasks()))
+        self.assertTrue(all(t['title']=='Stack this session' for t in self.stack_tasks()))
         processing.assign(self.cat,{'sessions':[self.refs[0]],'outputs':[self.frames['output.fits']['id']]})
         self.assertEqual(len(self.stack_tasks()),1)
         self.assertNotEqual(self.stack_tasks()[0]['session'],self.refs[0])
@@ -72,7 +72,10 @@ class ProcessingTests(unittest.TestCase):
         self.assertIn(ref,{t['session'] for t in self.stack_tasks()})
         processing.assign(self.cat,{'sessions':[ref],'filter':'R','outputs':[self.frames['output.fits']['id']]})
         self.assertNotIn(ref,{t['session'] for t in self.stack_tasks()})
-        fits(self.root/'new.fits');self.cat.scan()
+        fits(self.root/'new.fits');self.cat.scan() # Another light of a stacked filter is not a new task, a new filter is.
+        self.assertNotIn(ref,{t['session'] for t in self.stack_tasks()})
+        fits(self.root/'green.fits',FILTER='G');self.cat.scan()
+        self.assertEqual([t['title'] for t in self.stack_tasks() if t['session']==ref],['Stack the missing filters'])
         self.assertIn(ref,{t['session'] for t in self.stack_tasks()})
 
     def test_http_assignment_and_classification(self):

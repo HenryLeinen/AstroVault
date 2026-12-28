@@ -208,7 +208,7 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,payload,'image/jpeg')
                 if url.path=='/api/candidates':
                     return self.respond(200,catalog.candidates(int(parse_qs(url.query)['id'][0])))
-                assets={'/menu.js':'menu.js','/measuring.js':'measuring.js','/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/best-stack.js':'best-stack.js','/best-model.js':'best-model.js','/best-stacking.js':'best-stacking.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/inventory.js':'inventory.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
+                assets={'/menu.js':'menu.js','/measuring.js':'measuring.js','/theme.js':'theme.js','/contents-model.js':'contents-model.js','/session-contents.js':'session-contents.js','/stack-status.js':'stack-status.js','/themes.css':'themes.css','/processing-ui.js':'processing-ui.js','/quality-model.js':'quality-model.js','/quality-ui.js':'quality-ui.js','/best-stack.js':'best-stack.js','/best-model.js':'best-model.js','/best-stacking.js':'best-stacking.js','/assistant-ui.js':'assistant-ui.js','/asset-model.js':'asset-model.js','/assets.js':'assets.js','/archive-model.js':'archive-model.js','/archive-ui.js':'archive-ui.js','/todos.js':'todos.js','/slideshow.js':'slideshow.js','/coverage.js':'coverage.js','/equipment.js':'equipment.js','/inventory.js':'inventory.js','/target-model.js':'target-model.js','/':'index.html','/app.js':'app.js','/style.css':'style.css','/charts.js':'charts.js','/explorer.js':'explorer.js','/session-model.js':'session-model.js','/monthly.js':'monthly.js','/dashboard.js':'dashboard.js'}
                 if url.path not in assets:
                     return self.respond(404,{'error':'Not found'})
                 name=assets[url.path]
@@ -291,6 +291,7 @@ def make_handler(catalog, allowed_hosts=()):
                 elif path=='/api/quality-exports': value=catalog.add_quality_export(data['path'])
                 elif path=='/api/target-cover': value=catalog.set_target_cover(data['target'],data.get('frame_id'))
                 elif path=='/api/todos': value=catalog.update_todo(data)
+                elif path=='/api/session-stacking': value=catalog.decide_stacking(data)
                 elif path=='/api/todo-settings': value=catalog.configure_todos(data)
                 elif path=='/api/train-default': value=catalog.set_train_default(data)
                 elif path=='/api/trains': value=catalog.add_train(data)

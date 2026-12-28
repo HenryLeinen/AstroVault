@@ -22,9 +22,9 @@ def ancestry(frames,links):
         result[i]={j for j in seen if valid[j]['kind']=='LIGHT' and valid[j]['stage']=='RAW'}
     return result
 
-def completed(snapshot):
+def completed(snapshot,sources=None):
     valid={f['id']:f for f in snapshot['frames'] if f['present'] and not f['scan_error']}
-    sources=ancestry(snapshot['frames'],snapshot['links'])
+    if sources is None:sources=ancestry(snapshot['frames'],snapshot['links'])
     result=set().union(*sources.values()) if sources else set()
     for record in snapshot.get('processing_records',[]):
         if record['output_id'] in sources:

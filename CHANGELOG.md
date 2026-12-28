@@ -5,6 +5,8 @@
 - **Meridian flips** in the image statistics and on the Best stack page: a dashed vertical line in every time series marks when the mount changed sides, taken from the pier side in the image headers. Point at it for the time.
 - **Ask AI** and the equipment suggestions use `qwen3.5:9b` when it is installed, otherwise `qwen3-vl:8b-instruct` or `qwen3-vl:8b` as before. `ASTROVAULT_AI_THINK=on` or `off` sets whether the model reasons before it answers.
 - Ask AI can tell how many nights you observed in a period or on a target; before, it could only count sessions.
+- **Stacking status** in Sessions & campaigns lists what still needs stacking, one row per target with its nights, hours and filters. Sessions are proven stacked, possibly stacked, partly stacked (a filter is missing) or without a stack. **Already stacked** and **Won't stack** take a target or a single night off the list, and can be undone.
+- **Todo** lists stacking tasks only for sessions without a stack or with a missing filter, by the same rules and decisions. Before, every session without a confirmed processed image was a task.
 
 ## 0.16.0
 
