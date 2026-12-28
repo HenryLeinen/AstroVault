@@ -19,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 
-from . import measure, trails
+from . import measure, trails, wbpp_icon
 from .sessions import compatibility
 
 SCRIPT = Path(__file__).parent/'pixinsight'/'stack.js'
@@ -266,6 +266,46 @@ class Stacking:
             infos = [o['info'] for o in options]
             result[kind] = {'options': infos, 'choice': next((i['id'] for i in infos if not i['problem']), None)}
         return result
+
+    def export(self, ids, use, calibrate=True, chosen=None):
+        """The lights in use, of all lights ids of a filter, as a process icon for WBPP. chosen are the calibration frames
+        picked on the page, {'dark': id or None, 'flat': id or None}; otherwise those of the test stacks or the best fitting."""
+        lights, frames = self._lights(ids)
+        use = set(self._ids(use))
+        picked = sorted((f for f in lights if f['id'] in use), key=lambda f: (f['observed'] or '', f['path']))
+        if len(picked) != len(use):
+            raise ValueError('Choose lights of this filter')
+        files, used, left_out = [('LIGHT', self._source(f)) for f in picked], {'dark': None, 'flat': None}, []
+        if calibrate:
+            entry = self._find([f['id'] for f in lights])
+            if entry:
+                chosen = {k: (entry['calibration'][k] or {}).get('id') for k in used}
+            for kind, options in self._calibration(lights, frames).items():
+                fits = [o for o in options if not o['info']['problem']]
+                option = next((o for o in fits if o['info']['id'] == chosen.get(kind)), None) if chosen else next(iter(fits), None)
+                if not option:
+                    if chosen and chosen.get(kind) is not None:
+                        left_out.append(f'The chosen {kind} is not available any more')
+                    continue
+                sets = [option['members']]+([option['helper']] if option['helper'] else [])
+                # WBPP gives lights the dark with the nearest exposure, however far away. Without darks of their own, that would be a flat dark.
+                if option['helper'] and option['helper'][0]['kind'] != 'BIAS' and (used['dark'] or {}).get('kind') != 'DARK':
+                    sets.pop()
+                    left_out.append('The flat darks are left out, because WBPP would also use them for the lights. '+('It uses the bias frames for the flats instead' if used['dark'] else 'It does not calibrate the flats'))
+                sources = [[(f['kind'], self._source(f)) for f in members] for members in sets]
+                # WBPP refuses masters in other formats, and would take them for single raw frames otherwise.
+                wrong = [p[0][1].name for m, p in zip(sets, sources) if m[0]['stage'] == 'MASTER' and p[0][1].suffix.lower() != '.xisf']
+                if wrong:
+                    left_out.append(f'{", ".join(wrong)}: WBPP accepts masters only as XISF files')
+                    continue
+                files += [f for s in sources for f in s]
+                used[kind] = option['info']
+        head = picked[0]
+        nights = sorted({f['night'] for f in picked if f['night']})
+        name = ' '.join(str(p) for p in (head['target'], nights[0] if nights else None, head['filter'], f'{len(picked)} lights') if p)
+        content = wbpp_icon.icon(name, [(kind, path.as_posix()) for kind, path in files], f'{name}. Selected in AstroVault on {date.today()}.')
+        return {'name': ''.join('-' if c in '<>:"/\\|?*' or ord(c) < 32 else c for c in name)+'.xpsm', 'content': content, 'lights': len(picked),
+                'files': len({p for _, p in files}), 'calibration': used, 'left_out': left_out}
 
     # ---- folders ------------------------------------------------------------------
     def folder(self):

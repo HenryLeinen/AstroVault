@@ -89,3 +89,13 @@ function drawStackingActions(){
  box.innerHTML=button('best-pix-you',same?'Stack your selection, the same as AstroVault’s':'Stack your selection',you,true)+(same||!tip.length?'':button('best-pix-tip','Stack AstroVault’s suggestion',tip,false));
  const start=(id,ids,label)=>{const b=$('#'+id);if(b)b.onclick=()=>guard(async()=>{b.disabled=true;try{bestPix.data.job=(await api('stacking-stack',{set:set.id,ids,label})).result;}finally{await loadStacking();}});};
  start('best-pix-you',you,same?`AstroVault (${goal})`:'You');start('best-pix-tip',tip,`AstroVault (${goal})`);}
+// The selection as a process icon that opens WBPP with these files. Works without PixInsight on this computer.
+async function exportSelection(){
+ const button=$('#best-export'),note=$('#best-export-note'),view=bestStack.view,use=view?[...bestSelection(view)]:[],key=bestKey();if(!use.length){note.innerHTML='<p class="hint">Select at least one light first.</p>';return;}
+ // Calibration frames picked for the test stacks below count here too.
+ const calibrate=$('#best-export-cal').checked,chosen=bestPix.key===key&&bestPix.setup&&bestPix.setup!=='loading'?bestPix.choice:null;
+ button.disabled=true;note.innerHTML=`<p class="hint">${calibrate?'Checking calibration frames…':'Preparing…'}</p>`;
+ try{const out=(await api('stacking-export',{ids:bestPixIds(),use,calibrate,chosen})).result,url=URL.createObjectURL(new Blob([out.content],{type:'application/octet-stream'})),a=document.createElement('a');a.href=url;a.download=out.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  if(!note.isConnected)return;
+  note.innerHTML=`<p><strong>${out.lights} ${out.lights===1?'light':'lights'} exported</strong></p>${calibrate?`<p class="hint">Darks or bias: ${esc(calibrationText(out.calibration.dark))}<br>Flats: ${esc(calibrationText(out.calibration.flat))}</p>`:''}${out.left_out.map(t=>`<p class="hint">${tag('!','amber')} ${esc(t)}.</p>`).join('')}<p class="path">${esc(out.name)}</p><ol class="hint"><li>Drag the downloaded file onto the PixInsight workspace, or use Process › Process Icons › Load Process Icons.</li><li>Double-click the new icon and select the round button at the bottom of its window. WBPP opens with these files.</li></ol>`;
+ }catch(error){if(note.isConnected)note.innerHTML=`<p role="alert">${esc(error.message)}</p>`;}finally{button.disabled=false;}}

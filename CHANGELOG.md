@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Export for PixInsight** on the Best stack page: saves your selection as a process icon file. Opened in PixInsight, it starts WBPP with exactly these lights and, if you like, the matching calibration frames. Nothing is copied or moved.
+
 ## 0.18.0
 
 - **Frame series**, a new plot type in the image statistics and on the Best stack page: the lights are numbered in order of time, so the hours or days between sessions take no room. Dates and separators mark the nights, and limits and meridian flips work as in the time series.

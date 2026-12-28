@@ -456,6 +456,17 @@ Once the lights are measured, AstroVault predicts the stack of any selection. Li
 
 The prediction adds up the noise of the lights, weighted by (transparency / noise)², and fits the sum of their star profiles. Compared with real test stacks of three luminance and red sessions (seven selections each, simple alignment, no calibration), the predicted score agreed within about 1–5 % for sensible selections and within about 15 % for deliberately poor ones. Satellite trails, outlier rejection, gradients and calibration are not part of it, and your choices are kept in the browser only. Files are never moved or deleted.
 
+#### Exporting a selection to PixInsight
+
+**Export selection for WBPP** saves the lights you kept as a process icon file (`.xpsm`), so that you can stack them yourself with your own settings.
+
+1. Drag the file onto the PixInsight workspace, or use **Process › Process Icons › Load Process Icons**.
+2. Double-click the icon and select the round button (Apply Global) at the bottom of its window. **WeightedBatchPreprocessing** opens with these files; its settings stay as you last used them. The files replace the list that WBPP remembered.
+
+With **Include calibration frames**, the darks or bias frames and the flats of your test stacks are added. Without test stacks, AstroVault adds the ones you chose there or the best fitting ones, and names them. WBPP decides by the image headers which calibration frames it uses for the lights, so check its **Calibration** tab. Flat darks are left out if the lights have no darks of their own, because WBPP would subtract them from the lights. It accepts masters only as XISF files; others are left out and named.
+
+The file holds only the paths of the images, so PixInsight must see them under the same paths as AstroVault. PixInsight need not be installed on the computer running AstroVault. Tested with PixInsight 1.9.6 and WBPP 3.4.0 on Linux; WBPP 3.0.1 or later is needed.
+
 #### Test stacks with PixInsight
 
 If PixInsight is installed on the computer running AstroVault, **Best stack** can make real stacks of the selections you play with. AstroVault starts it in the background without a window, in its own instance (slot 9), so your PixInsight settings stay as they are and you can keep working in it.

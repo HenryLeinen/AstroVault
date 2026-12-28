@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import os
@@ -7,8 +8,9 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from xml.etree import ElementTree
 
-from astrovault import stacking
+from astrovault import stacking, wbpp_icon
 from astrovault.catalog import Catalog
 from astrovault.measurements import Measurements
 from astrovault.stacking import Stacking
@@ -313,6 +315,57 @@ class StackingTests(unittest.TestCase):
         self.stacks.remove(ready['id'], 'all')
         self.assertFalse(work.exists())
         self.assertIsNone(self.stacks.overview(self.lights)['set'])
+
+    def exported(self, *args):
+        """The export with the groups that WBPP would read from it."""
+        out = self.stacks.export(*args)
+        tree = ElementTree.fromstring(out['content'].encode())
+        cells = [c.text for c in tree.iter('{http://www.pixinsight.com/xpsm}td')]
+        groups = json.loads(base64.b64decode(dict(zip(cells[::2], cells[1::2]))['groups']))
+        return out, {g['imageType']: sorted(Path(f['filePath']).stem for f in g['fileItems']) for g in groups}, tree
+
+    def test_export_for_wbpp(self):
+        BIAS, DARK, FLAT, LIGHT = 1, 2, 3, 4
+        first = lambda name: min(self.ids[f'{name}{n}'] for n in range(3))  # names the whole set
+        use = [self.ids['light2'], self.ids['light0']]
+        with patch.dict(os.environ, {'ASTROVAULT_PIXINSIGHT': str(self.root/'nowhere')}):
+            out, groups, tree = self.exported(self.lights, use)
+        self.assertEqual(out['name'], 'M 31 2025-01-02 L 2 lights.xpsm')
+        self.assertEqual((out['lights'], out['files']), (2, 8))
+        # Only the selection, with the fitting bias frames (the darks do not fit). WBPP would subtract the flat darks from the lights.
+        self.assertEqual(len(out['left_out']), 1)
+        self.assertIn('bias frames for the flats', out['left_out'][0])
+        self.assertEqual(groups, {LIGHT: ['light0', 'light2'], BIAS: ['bias0', 'bias1', 'bias2'], FLAT: ['flat0', 'flat1', 'flat2']})
+        self.assertEqual((out['calibration']['dark']['kind'], out['calibration']['flat']['count']), ('BIAS', 3))
+        self.assertEqual(tree[1].get('instance'), tree[0].get('id'))
+        self.assertRegex(tree[1].get('id'), r'^[A-Za-z_][A-Za-z0-9_]*$')
+        self.assertEqual(self.exported(self.lights, use, False)[1], {LIGHT: ['light0', 'light2']})
+        # The calibration frames that the user picked on the page.
+        out, groups, _ = self.exported(self.lights, use, True, {'dark': first('bias'), 'flat': None})
+        self.assertEqual((set(groups), out['calibration']['flat']), ({LIGHT, BIAS}, None))
+        out, groups, _ = self.exported(self.lights, use, True, {'dark': first('dark'), 'flat': None})
+        self.assertEqual((set(groups), len(out['left_out'])), ({LIGHT}, 1))
+        # With darks of the right exposure for the lights, the flat darks can come along.
+        with patch.object(self.stacks, '_level', lambda f: 20000 if f['kind'] == 'FLAT' else 300):
+            out, groups, _ = self.exported(self.lights, use, True, {'dark': first('dark'), 'flat': first('flat')})
+        self.assertEqual((len(groups[DARK]), len(groups[FLAT]), out['left_out']), (6, 3, []))
+        # Those of the test stacks win.
+        self.stacks.prepare(self.lights, None, first('flat'))
+        self.assertIsNone(self.until(self.stacks)['error'])
+        self.assertIsNone(self.exported(self.lights, use, True, {'dark': first('bias'), 'flat': None})[0]['calibration']['dark'])
+        for wrong in ([], None, [self.ids['dark0']], [10**9]):
+            with self.assertRaises(ValueError):
+                self.stacks.export(self.lights, wrong)
+        (self.images/'LIGHT-light'/'light0.fits').unlink()
+        with self.assertRaisesRegex(ValueError, 'cannot be reached'):
+            self.stacks.export(self.lights, use)
+
+    def test_icon_text(self):
+        text = wbpp_icon.icon('47 Tuc & <Ü>', [('LIGHT', '/a/Ü & "x".fits'), ('DARKFLAT', '/b'), ('LIGHT', '/a/Ü & "x".fits')], 'a & b\x01 <c>')
+        tree = ElementTree.fromstring(text.encode())
+        self.assertEqual(tree[1].get('id'), '_47_Tuc')
+        groups = json.loads(base64.b64decode([c.text for c in tree.iter('{http://www.pixinsight.com/xpsm}td')][3]))
+        self.assertEqual([(g['imageType'], [f['filePath'] for f in g['fileItems']]) for g in groups], [(2, ['/b']), (4, ['/a/Ü & "x".fits'])])
 
     def test_failures(self):
         with patch.dict(os.environ, {'FAKE_MODE': 'unregistered'}):

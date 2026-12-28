@@ -267,6 +267,7 @@ def make_handler(catalog, allowed_hosts=()):
                 elif path=='/api/measure-cancel': value=measurements.cancel()
                 elif path=='/api/stacking': value=stacking.overview(data.get('ids'))
                 elif path=='/api/stacking-calibration': value=stacking.calibration(data.get('ids'))
+                elif path=='/api/stacking-export': value=stacking.export(data.get('ids'),data.get('use'),data.get('calibrate') is not False,data.get('chosen'))
                 elif path=='/api/stacking-folder': value=stacking.set_folder(data.get('path'))
                 elif path=='/api/stacking-prepare': value=stacking.prepare(data.get('ids'),data.get('dark'),data.get('flat'))
                 elif path=='/api/stacking-stack': value=stacking.stack(data.get('set'),data.get('ids'),data.get('label',''))
