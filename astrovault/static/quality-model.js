@@ -1,6 +1,6 @@
 (function(root){
 'use strict';
-const DEFAULTS={hfr:'min',guiding_rms:'max',fwhm:'min',stars:'max',eccentricity:'min',trail:'max'};
+const DEFAULTS={hfr:'max',guiding_rms:'max',fwhm:'max',stars:'min',eccentricity:'max',trail:'max'};
 const UNITS={hfr:'as recorded',guiding_rms:'as recorded',fwhm:'as recorded',stars:'count',eccentricity:'dimensionless',trail:'0–10'};
 function unit(f,key){return f.metric_meta?.[key]?.unit||UNITS[key];}
 function classify(frame,rules){const applicable=rules.filter(r=>r.filter===(frame.filter||'Unknown filter')),reasons=[],missing=[];for(const metric of [...new Set(applicable.map(r=>r.metric))].sort()){const rule=applicable.find(r=>r.metric===metric&&r.unit===unit(frame,metric)),value=frame[metric];if(!rule||typeof value!=='number'||!Number.isFinite(value)){missing.push(metric);continue;}if((rule.direction==='min'&&value<rule.value)||(rule.direction==='max'&&value>rule.value))reasons.push(metric);}return {status:reasons.length?'rejected':missing.length?'unmeasured':'accepted',reasons,missing,reviewed:!!applicable.length};}

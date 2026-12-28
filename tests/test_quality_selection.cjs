@@ -18,7 +18,7 @@ for(const metric of Object.keys(C.METRICS)){
 }
 const timeline=C.scatter(rows,'hfr','timeline',{rejected:result.rejected,thresholds:rules});assert.match(timeline,/class="quality-threshold"/);assert.match(timeline,/data-axis="y"/);
 const distribution=C.scatter(rows,'hfr','distribution',{rejected:result.rejected,thresholds:rules});assert.match(distribution,/data-axis="x"/);assert.match(distribution,/data-frame-id="1"[^>]*fill="#ff5555"/);
-assert.deepEqual(Q.DEFAULTS,{hfr:'min',guiding_rms:'max',fwhm:'min',stars:'max',eccentricity:'min',trail:'max'});
+assert.deepEqual(Q.DEFAULTS,{hfr:'max',guiding_rms:'max',fwhm:'max',stars:'min',eccentricity:'max',trail:'max'});
 console.log('Quality-selection checks passed: strict directions, equality, combined rejection, missing data, filter/unit isolation and linked red markers in timeline/distribution charts.');
 {
  const proposal={'1':{status:'exclude',reasons:['stars 84 vs median 141 (60%)']},'2':{status:'include',reasons:[]}};

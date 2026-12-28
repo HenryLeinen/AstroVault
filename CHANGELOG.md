@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Frame series**, a third plot type in the image statistics: the lights are numbered in order of time, so the hours or days between sessions take no room. Dates and separators mark the nights, and limits and meridian flips work as in the time series.
+- New quality limits start in the useful direction: HFR, FWHM and eccentricity as a maximum, stars as a minimum. Before, they started the other way round and rejected the best lights. Limits you already saved keep their direction.
 
 ## 0.17.0
 
