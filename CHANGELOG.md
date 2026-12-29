@@ -7,7 +7,7 @@
 - `--find-objects` and `--object NAME` do the same from the command line.
 - **Moving objects**, a new page: AstroVault compares the raw lights of a session, finds asteroids and comets that move past the stars, and shows each one with its path, speed, sky position and its place in every light. On request, SkyBoT (IMCCE) is asked for the names of known objects. All sessions can be searched in one go, and the viewer circles the objects in each light.
 - **Sky**, a new page: all stacked images at their true place, size and orientation among the stars, to pan and zoom. A click lists every image at that place. Equatorial grid, horizon, meridian and compass points can be shown or hidden, the last three for any time at your home position.
-- **Export for PixInsight** on the Best stack page: saves your selection as a process icon file. Opened in PixInsight, it starts WBPP with exactly these lights and, if you like, the matching calibration frames. Nothing is copied or moved.
+- **Export selection for WBPP** on the Best stack page: saves your selection as a process icon file. Opened in PixInsight, it starts WBPP with exactly these lights and, if you like, the matching calibration frames. Nothing is copied or moved.
 
 ## 0.18.0
 
