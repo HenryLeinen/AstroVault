@@ -77,6 +77,25 @@ def running(port):
         return {}
 
 
+def end(first):
+    """Ends this installation of AstroVault, before an update for example. False if it keeps running. Other installations are left alone."""
+    result = True
+    for port in range(first, first+PORTS):
+        found = running(port)
+        if found and found.get('program') == sys.prefix:
+            result = bool(found['quit']) and _end(port) and result
+    return result
+
+
+def _end(port):
+    _ask(port, '/api/quit', {})
+    for _ in range(WAIT*5):
+        if running(port) is None:
+            return True
+        time.sleep(.2)
+    return False
+
+
 def show(port):
     webbrowser.open(f'http://127.0.0.1:{port}/')
 
@@ -90,11 +109,8 @@ def place(first, version, database):
         if found.get('app') != 'AstroVault' or found.get('catalog') not in (None, str(database)):
             continue
         if found['version'] != version and found['quit']:  # left over from before an update
-            _ask(port, '/api/quit', {})
-            for _ in range(WAIT*5):
-                if running(port) is None:
-                    return port
-                time.sleep(.2)
+            if _end(port):
+                return port
         show(port)
         return None
     raise SystemExit(f'The ports {first} to {first+PORTS-1} are used by other programs. Choose another one with --port.')

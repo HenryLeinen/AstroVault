@@ -14,12 +14,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # macOS and Windows name the folder for temporary files by a link or a short name, which the tests would compare with the real one.
 TEMP = os.path.realpath(tempfile.gettempdir())
+# Windows cannot delete the catalog of a test while it is open, which Linux and macOS can.
+START = '''import sys, tempfile, unittest
+if sys.platform == "win32":
+    class Folder(tempfile.TemporaryDirectory):
+        def __init__(self, *args, **options):
+            super().__init__(*args, **{**options, "ignore_cleanup_errors": True})
+    tempfile.TemporaryDirectory = Folder
+unittest.main(module=None, argv=["unittest", "discover", "-s", "tests", "-p", sys.argv[1]])'''
 ENVIRONMENT = {**os.environ, 'PYTHONIOENCODING': 'utf-8', 'TMPDIR': TEMP, 'TEMP': TEMP, 'TMP': TEMP}
 
 
 def run(name):
     started = time.monotonic()
-    done = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'tests', '-p', name], cwd=ROOT,
+    done = subprocess.run([sys.executable, '-c', START, name], cwd=ROOT,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace', env=ENVIRONMENT)
     count = re.search(r'^Ran (\d+) tests?', done.stdout, re.M)
     return name, done.returncode, int(count[1]) if count else 0, time.monotonic()-started, done.stdout

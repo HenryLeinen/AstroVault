@@ -448,7 +448,7 @@ class Catalog:
                 raise ValueError('Folder paths must be nonempty strings')
             p = Path(path).expanduser().resolve()
             if not p.is_dir():
-                raise ValueError('Root must be an existing directory on the Linux server: '+str(p))
+                raise ValueError('Root must be an existing directory on the computer running AstroVault: '+str(p))
             if p not in selected:
                 selected.append(p)
         with self.connect() as c:
@@ -488,7 +488,7 @@ class Catalog:
         return [{'from':old,'to':new} for old,new in moves],problems
     def add_quality_export(self,path):
         path=Path(path).expanduser().resolve()
-        if not path.is_file() or path.suffix.lower() not in {'.csv','.json'}:raise ValueError('Choose an existing CSV or JSON export on the Linux server')
+        if not path.is_file() or path.suffix.lower() not in {'.csv','.json'}:raise ValueError('Choose an existing CSV or JSON export on the computer running AstroVault')
         with self.connect() as c:c.execute('INSERT OR IGNORE INTO quality_exports VALUES(?)',(str(path),))
         return str(path)
     def quality_exports(self):
@@ -642,7 +642,7 @@ class Catalog:
         with self.connect() as c:return [r[0] for r in c.execute('SELECT path FROM guide_log_folders ORDER BY path')]
     def add_guide_log_folder(self,path):
         folder=Path(str(path)).expanduser().resolve()
-        if not folder.is_dir():raise ValueError('Choose an existing folder on the Linux server')
+        if not folder.is_dir():raise ValueError('Choose an existing folder on the computer running AstroVault')
         if folder==Path(folder.anchor):raise ValueError('Choose the folder that holds the PHD2 logs, not the whole filesystem')
         if not self._find_guide_logs(folder):raise ValueError('This folder contains no PHD2 guide logs (PHD2_GuideLog_….txt)')
         with self.connect() as c:c.execute('INSERT OR IGNORE INTO guide_log_folders VALUES(?)',(str(folder),))

@@ -1,4 +1,5 @@
 """Recorded per-frame quality metrics, with explicit provenance and conservative joins."""
+import os
 import csv
 import json
 import math
@@ -94,7 +95,7 @@ def enrich(catalog,paths,progress=None):
     rows=[r for r in catalog.frames() if r['present'] and not r['scan_error'] and r['kind']=='LIGHT' and r['stage']=='RAW' and Path(r['path']).is_file()]
     by_path=defaultdict(list);by_name=defaultdict(list)
     for row in rows:
-        by_path[row['path']].append(row);by_name[Path(row['path']).name.casefold()].append(row)
+        by_path[row['path'].replace('\\','/') if os.sep=='\\' else row['path']].append(row);by_name[Path(row['path']).name.casefold()].append(row)
     candidates=defaultdict(lambda:defaultdict(list));matched=set()
     for path in sorted(set(map(str,paths))):
         if progress:progress(path)
@@ -106,7 +107,7 @@ def enrich(catalog,paths,progress=None):
         for entry in records:
             image=entry['image'];possibilities=by_path.get(image,[])
             if not possibilities and not re.match(r'^[A-Za-z]:/',image):
-                possibilities=by_path.get(str((Path(path).parent/image).resolve()),[])
+                possibilities=by_path.get((Path(path).parent/image).resolve().as_posix(),[])
             if not possibilities:possibilities=by_name.get(image.rsplit('/',1)[-1].casefold(),[])
             if entry['image_index'] is not None:possibilities=[r for r in possibilities if r['image_index']==entry['image_index']]
             if len(possibilities)!=1:

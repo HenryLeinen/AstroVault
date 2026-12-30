@@ -194,7 +194,7 @@ def make_handler(catalog, allowed_hosts=()):
                     query=parse_qs(url.query)
                     return self.respond_cached(lambda:registered_files(catalog.snapshot(),query.get('target',[None])[0],query.get('session',[None])[0],query.get('related',['1'])[0]!='0',query.get('folder',[''])[0],query.get('q',[''])[0],int(query.get('page',['0'])[0])))
                 if url.path=='/api/app':
-                    return self.respond(200,{'app':'AstroVault','version':__version__,'quit':Handler.quit is not None,'catalog':str(Path(catalog.db).resolve()) if local_client(self) else None})
+                    return self.respond(200,{'app':'AstroVault','version':__version__,'quit':Handler.quit is not None,**({'catalog':str(Path(catalog.db).resolve()),'program':sys.prefix} if local_client(self) else {})})
                 if url.path=='/api/sites':
                     return self.respond_cached(catalog.sites)
                 if url.path=='/api/coverage':
@@ -458,11 +458,14 @@ def main():
     parser.add_argument('--port',type=int,default=8787)
     parser.add_argument('--db',default=str(desktop.data_folder()/'catalog.sqlite3'))
     parser.add_argument('--open',action='store_true',help='Show AstroVault in the browser, and start it before if it does not run yet; used by the menu entry')
+    parser.add_argument('--quit',action='store_true',help='End this AstroVault if it was started with --open, and exit')
     parser.add_argument('--version',action='version',version=f'AstroVault {__version__}')
     parser.add_argument('--scan',action='store_true',help='Scan registered roots and exit')
     parser.add_argument('--find-objects',action='store_true',help='Search all stacked lights that were not searched yet for catalog objects, and exit')
     parser.add_argument('--object',metavar='NAME',help='Print the images that contain a catalog object, for example "NGC 5473", and exit')
     args=parser.parse_args()
+    if args.quit:
+        raise SystemExit(0 if desktop.end(args.port) else 'AstroVault runs in a terminal. End it there with Ctrl+C.')
     args.host=args.host or ('127.0.0.1' if args.open else '0.0.0.0')
     if args.open:
         database=Path(args.db).expanduser().resolve()

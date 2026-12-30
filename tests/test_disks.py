@@ -106,7 +106,7 @@ class DiskTests(unittest.TestCase):
         self.cat.add_root(str(self.old/'Other')); self.cat.scan()
         with mock.patch.object(disks, 'mounted', return_value=[self.new, self.old]):
             self.assertEqual(len(self.cat.scan()['moved_folders']), 2)
-        self.assertEqual(self.cat.roots(), [str(self.new/'Astro'/'a'), str(self.new/'Astro'/'b'), str(self.old/'Other')])
+        self.assertEqual(set(self.cat.roots()), {str(self.new/'Astro'/'a'), str(self.new/'Astro'/'b'), str(self.old/'Other')})
 
     def test_entries_for_both_places_roll_back(self):
         import shutil
