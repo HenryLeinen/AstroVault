@@ -48,4 +48,4 @@ Describe the concrete problem, the resulting behavior and relevant test results.
 
 GitHub Actions runs the Python suite, all JavaScript checks and a wheel-content check on Linux with Python 3.11 and 3.12. Local validation currently uses Python 3.12; the hosted matrix is verified only once it has run on GitHub.
 
-Application licensing has not yet been selected. See [licensing](docs/licensing.md) before redistributing code or bundled data.
+AstroVault is licensed under the [GPL-3.0](LICENSE). By contributing, you agree that your contribution is distributed under the same license. See [licensing](docs/licensing.md) for the bundled data.

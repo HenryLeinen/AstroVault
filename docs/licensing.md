@@ -1,6 +1,10 @@
-# Licensing status
+# Licensing
 
-An open-source license has not yet been selected for AstroVault's application code. Preparing a GitHub repository does not select a license or grant additional reuse permissions. This initial repository is intended to be created as private.
+Copyright © 2026 Henry Leinen.
+
+AstroVault is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License, version 3 (GPL-3.0), as published by the Free Software Foundation. It comes without any warranty. The full text is in [LICENSE](../LICENSE).
+
+In short, you may use, study, change and share AstroVault. If you distribute it, changed or not, you must do so under the same license and provide the source code. The license text decides, not this summary.
 
 The bundled catalog data has separate provenance and licensing:
 
@@ -10,4 +14,4 @@ The bundled catalog data has separate provenance and licensing:
 - Attribution, source references and adaptation notes are in [data attribution](../astrovault/data/ATTRIBUTION.md).
 - The full OpenNGC data license is included at [OpenNGC-LICENSE.txt](../astrovault/data/OpenNGC-LICENSE.txt).
 
-Dependencies retain their own licenses. A future application-code license should keep these data notices intact.
+Dependencies retain their own licenses. The XISF decoder `xisf` is licensed under the GPL-3.0 as well. Keep these data notices intact when you distribute AstroVault.

@@ -4,7 +4,11 @@ A local Linux web application for cataloging astrophotography acquisitions, cali
 
 Python **3.11 or newer** is required. The launcher installs dependencies into an isolated virtual environment. Original images are indexed in place and never moved, renamed, deleted or written by AstroVault.
 
-Project resources: [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [licensing status](docs/licensing.md).
+Project resources: [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [licensing](docs/licensing.md).
+
+AstroVault is free software under the [GPL-3.0](LICENSE).
+
+**Do you use AstroVault? Please tell us:** [say hello on GitHub](https://github.com/HenryLeinen/AstroVault/discussions/2), and mention your telescope and camera if you like. AstroVault sends nothing by itself, so this is the only way we learn about it.
 
 ## Screenshots
 
