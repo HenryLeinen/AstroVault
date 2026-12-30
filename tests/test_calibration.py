@@ -113,7 +113,7 @@ class BindTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for cli, env, expected in [([],{},'0.0.0.0'),([],{'ASTROVAULT_HOST':'127.0.0.1'},'127.0.0.1'),
                                         (['--host','192.168.1.20'],{'ASTROVAULT_HOST':'0.0.0.0'},'192.168.1.20')]:
-                with self.subTest(expected=expected),patch.dict(os.environ,env),patch('sys.argv',['astrovault','--db',folder+'/db']+cli),patch('astrovault.__main__.ThreadingHTTPServer') as factory,patch('builtins.print'):
+                with self.subTest(expected=expected),patch.dict(os.environ,env),patch('sys.argv',['astrovault','--db',folder+'/db']+cli),patch('astrovault.__main__.ThreadingHTTPServer') as factory,patch('astrovault.__main__.watch_disks'),patch('builtins.print'):
                     factory.return_value.serve_forever.side_effect=KeyboardInterrupt
                     main()
                     self.assertEqual(factory.call_args.args[0],(expected,8787))
