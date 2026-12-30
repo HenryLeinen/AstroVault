@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Installers for Linux, Windows and macOS.** One command installs AstroVault with its own Python and adds it to the application menu, from where it opens in the browser. The same command updates it, and an uninstaller removes it and keeps the catalog. The README shows the commands.
+- **Windows and macOS (beta):** AstroVault runs on both. The functions that use PixInsight are untested there.
+- AstroVault started from the menu can be reached from this computer only and has a **Quit** button at the top of the Settings page. `--open`, `--quit` and `--version` do the same from the command line.
+
 ## 0.20.2
 
 - AstroVault is now licensed under the **GPL-3.0**.

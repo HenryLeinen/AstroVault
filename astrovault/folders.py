@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 
+from . import desktop
+
 
 def browse(path=None, query='', page=0):
     if type(page) is not int or page < 0:
@@ -21,7 +23,7 @@ def browse(path=None, query='', page=0):
     pages = max(1,(len(folders)+99)//100)
     page = min(page,pages-1)
     shortcuts = []
-    for label, folder in [('Home',Path.home()),('Filesystem',Path('/')),('Mounted drives',Path('/mnt')),('Media',Path('/media')),('User media',Path('/run/media'))]:
+    for label, folder in desktop.shortcuts():
         if folder.is_dir():
             shortcuts.append({'name':label,'path':str(folder.resolve())})
     return {'path':str(current),'parent':str(current.parent) if current.parent!=current else None,

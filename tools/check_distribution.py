@@ -12,7 +12,7 @@ def main():
     package = root / 'astrovault'
     expected = {p.relative_to(root).as_posix() for p in package.rglob('*')
                 if p.is_file() and '__pycache__' not in p.parts
-                and (p.suffix == '.py' or p.parent.name in {'static', 'data'})}
+                and (p.suffix == '.py' or p.parent.name in {'static', 'data', 'pixinsight', 'installer'})}
     with zipfile.ZipFile(wheels[0]) as archive:
         missing = expected - set(archive.namelist())
         if missing:

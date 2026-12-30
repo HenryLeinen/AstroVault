@@ -19,11 +19,11 @@ def identifiers(text):
 
 @lru_cache(maxsize=1)
 def reference():
-    return json.loads((Path(__file__).parent/'data/catalog-aliases.json').read_text())
+    return json.loads((Path(__file__).parent/'data/catalog-aliases.json').read_text(encoding='utf-8'))
 
 @lru_cache(maxsize=1)
 def declinations():
-    return json.loads((Path(__file__).parent/'data/catalog-declinations.json').read_text())['declinations']
+    return json.loads((Path(__file__).parent/'data/catalog-declinations.json').read_text(encoding='utf-8'))['declinations']
 
 def reachable(catalog,settings):
     """Which entries climb to the minimum altitude at home: ({number}, facts), or (None, None) without a home position.

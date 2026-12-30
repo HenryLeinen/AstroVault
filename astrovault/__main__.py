@@ -19,7 +19,7 @@ from .measurements import Measurements
 from .stacking import Stacking
 from .objects import Objects
 from .movers import Movers
-from . import disks
+from . import __version__, desktop, disks
 from . import skyview
 from .coverage import summarize as catalog_coverage
 from .archive import listing as registered_files
@@ -50,7 +50,10 @@ def make_handler(catalog, allowed_hosts=()):
         for m in moves:print(f"Archive disk found under another name: {m['from']} is now {m['to']}",flush=True)
         for p in problems:print(p,file=sys.stderr,flush=True)
         return True
+    def local_client(request):
+        return request.client_address[0] in {'127.0.0.1','::1','::ffff:127.0.0.1'}
     class Handler(BaseHTTPRequestHandler):
+        quit = None  # ends the server; set when it was started from a menu entry and has no terminal
         def accepts_gzip(self):
             return any(part.split(';')[0].strip()=='gzip' for part in self.headers.get('Accept-Encoding','').split(','))
         def respond(self, status, value, mime='application/json', etag=None, compressed=None):
@@ -190,6 +193,8 @@ def make_handler(catalog, allowed_hosts=()):
                 if url.path=='/api/files':
                     query=parse_qs(url.query)
                     return self.respond_cached(lambda:registered_files(catalog.snapshot(),query.get('target',[None])[0],query.get('session',[None])[0],query.get('related',['1'])[0]!='0',query.get('folder',[''])[0],query.get('q',[''])[0],int(query.get('page',['0'])[0])))
+                if url.path=='/api/app':
+                    return self.respond(200,{'app':'AstroVault','version':__version__,'quit':Handler.quit is not None,**({'catalog':str(Path(catalog.db).resolve()),'program':sys.prefix} if local_client(self) else {})})
                 if url.path=='/api/sites':
                     return self.respond_cached(catalog.sites)
                 if url.path=='/api/coverage':
@@ -280,6 +285,12 @@ def make_handler(catalog, allowed_hosts=()):
                 path=urlparse(self.path).path
                 if path=='/api/assistant':
                     return self.stream_assistant(data)
+                if path=='/api/quit':
+                    if Handler.quit is None or not local_client(self):
+                        return self.respond(403,{'error':'AstroVault can only be ended on the computer it runs on, in the terminal where it was started'})
+                    self.respond(200,{'result':True})
+                    threading.Thread(target=Handler.quit,daemon=True).start()
+                    return
                 if path in {'/api/roots','/api/unregister-roots'}:
                     with lock:
                         if state['running']:
@@ -440,16 +451,29 @@ def watch_disks(follow, wait=3):
 
 def main():
     parser=argparse.ArgumentParser(description='AstroVault local astrophotography web catalog')
-    parser.add_argument('--host','--bind',default=os.environ.get('ASTROVAULT_HOST','0.0.0.0'),
-                        help='Listen address (default: ASTROVAULT_HOST or 0.0.0.0, all IPv4 interfaces; use 127.0.0.1 for this computer only)')
+    parser.add_argument('--host','--bind',default=os.environ.get('ASTROVAULT_HOST'),
+                        help='Listen address (default: ASTROVAULT_HOST or 0.0.0.0, all IPv4 interfaces, and 127.0.0.1 with --open; use 127.0.0.1 for this computer only)')
     parser.add_argument('--allowed-host',action='append',default=[],metavar='HOSTNAME',
                         help='Additional HTTP hostname, without scheme or port; repeat for aliases')
     parser.add_argument('--port',type=int,default=8787)
-    parser.add_argument('--db',default=str(Path(os.environ.get('XDG_DATA_HOME',str(Path.home()/'.local/share')))/'astrovault/catalog.sqlite3'))
+    parser.add_argument('--db',default=str(desktop.data_folder()/'catalog.sqlite3'))
+    parser.add_argument('--open',action='store_true',help='Show AstroVault in the browser, and start it before if it does not run yet; used by the menu entry')
+    parser.add_argument('--quit',action='store_true',help='End this AstroVault if it was started with --open, and exit')
+    parser.add_argument('--version',action='version',version=f'AstroVault {__version__}')
     parser.add_argument('--scan',action='store_true',help='Scan registered roots and exit')
     parser.add_argument('--find-objects',action='store_true',help='Search all stacked lights that were not searched yet for catalog objects, and exit')
     parser.add_argument('--object',metavar='NAME',help='Print the images that contain a catalog object, for example "NGC 5473", and exit')
     args=parser.parse_args()
+    if args.quit:
+        raise SystemExit(0 if desktop.end(args.port) else 'AstroVault runs in a terminal. End it there with Ctrl+C.')
+    args.host=args.host or ('127.0.0.1' if args.open else '0.0.0.0')
+    if args.open:
+        database=Path(args.db).expanduser().resolve()
+        args.port=desktop.place(args.port,__version__,database)
+        if args.port is None:
+            return
+        if not desktop.terminal():
+            desktop.log_to(database.parent)
     catalog=Catalog(args.db)
     if args.find_objects or args.object:
         return objects_command(catalog,args)
@@ -471,6 +495,9 @@ def main():
         print(f'Open http://localhost:{server.server_port} locally or use this machine’s LAN address. Trusted networks only; no authentication.',flush=True)
     else:
         print(f'AstroVault: http://{display_host}:{server.server_port}',flush=True)
+    if args.open:
+        handler.quit=staticmethod(server.shutdown)
+        desktop.show(server.server_port)  # the socket listens already, so the page waits until it is served
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: server.server_close()

@@ -231,7 +231,7 @@ class SessionContentsTests(unittest.TestCase):
         dark = self.by_name['dark_0000.fits']
         target = self.session('M 31', '2026-10-30')
         for i in target['frame_ids']:
-            self.cat.link(i, next(f['id'] for f in self.snapshot['frames'] if f['path'].endswith('Darks/A/dark_0000.fits')), 'calibration')
+            self.cat.link(i, next(f['id'] for f in self.snapshot['frames'] if Path(f['path']).as_posix().endswith('Darks/A/dark_0000.fits')), 'calibration')
         a = next(s for s in self.cat.snapshot()['sessions'] if s['target'] == 'M 31' and s['night'] == '2026-10-30')['association']
         self.assertEqual(next(c for c in a['calibration'] if c['kind'] == 'DARK')['status'], 'confirmed')
         self.assertIsNotNone(dark)

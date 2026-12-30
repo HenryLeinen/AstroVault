@@ -1,5 +1,5 @@
 """Scoped, read-only views of registered files; never walks the live filesystem."""
-from pathlib import PurePosixPath
+from pathlib import PurePath
 
 def session_ref(session):
     return 'session-'+str(min(session['frame_ids']))
@@ -34,20 +34,20 @@ def listing(snapshot,target=None,session=None,related=True,folder='',query='',pa
     label,frames=scoped(snapshot,target,session,related)
     directories={}
     for f in frames:
-        parent=PurePosixPath(f['path']).parent
+        parent=PurePath(f['path']).parent
         # Start at the longest registered archive root when possible.
-        roots=[PurePosixPath(r) for r in snapshot['roots'] if parent.is_relative_to(PurePosixPath(r))]
+        roots=[PurePath(r) for r in snapshot['roots'] if parent.is_relative_to(PurePath(r))]
         root=max(roots,key=lambda p:len(p.parts)) if roots else parent
         current=parent
         while True:
-            value=directories.setdefault(str(current),{'path':str(current),'name':current.name or '/',
+            value=directories.setdefault(str(current),{'path':str(current),'name':current.name or str(current),
                 'parent':str(current.parent) if current!=root else None,'count':0,'direct':0})
             value['count']+=1
             if current==parent:value['direct']+=1
             if current==root:break
             current=current.parent
     if folder and folder not in directories:raise ValueError('Folder is outside this object’s registered files')
-    matched=[f for f in frames if (not folder or str(PurePosixPath(f['path']).parent)==folder)
+    matched=[f for f in frames if (not folder or str(PurePath(f['path']).parent)==folder)
              and (not query or query.lower() in (f['path']+' '+(f.get('image_name') or '')).lower())]
     matched.sort(key=lambda f:(f['path'],f['image_index']))
     size=100;pages=max(1,(len(matched)+size-1)//size);page=min(page,pages-1)
