@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix: with Python 3.11 or 3.12, a scan stopped with an error when an archive folder was missing and another disk, such as `/boot/efi`, may not be read by you. Such disks are passed over now.
+
 ## 0.20.0
 
 - **Sky**: single images can be hidden. Click a place and tick **Hide** in the list below the map. **List hidden images** shows all hidden ones to bring them back. The choice is saved in the catalog.

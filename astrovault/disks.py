@@ -59,6 +59,16 @@ def _same(path, mtime, size):
         return False
 
 
+def _vacant(path):
+    """Nothing is there but, at most, an empty folder. A folder that may not be read could hold something."""
+    try:
+        return not os.listdir(path)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
 def find(catalog, places):
     """Which folders have moved: ([(old, new)], [what could not be decided])."""
     registered = catalog.roots()
@@ -76,7 +86,7 @@ def find(catalog, places):
                     continue
                 targets = {r: new/Path(r).relative_to(old) for r in group}
                 hits = sum(_same(str(targets[r]/Path(p).relative_to(r)), mtime, size)
-                           for r in group if targets[r].is_dir() for p, mtime, size in samples[r])
+                           for r in group if os.path.isdir(targets[r]) for p, mtime, size in samples[r])
                 if hits:
                     options.append((hits/total >= ALIKE, hits, str(old), str(new), group))
         good = sorted((o for o in options if o[0]), key=lambda o: o[1], reverse=True)
@@ -89,7 +99,7 @@ def find(catalog, places):
         rivals = [o[3] for o in good[1:] if o[1] == hits and o[3] != new and set(o[4]) & set(group)]
         if rivals:
             problems.append(f'{new} and {rivals[0]} hold the same files as {old}. Disconnect the disk that is not your archive.')
-        elif not os.path.exists(old) or (os.path.isdir(old) and not os.listdir(old)):
+        elif _vacant(old):
             moves.append((old, new))  # the whole disk, with folders of guide logs and unregistered images
         else:
             outer = [r for r in group if not any(r != o and Path(r).is_relative_to(o) for o in group)]

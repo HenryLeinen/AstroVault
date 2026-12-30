@@ -74,6 +74,25 @@ class DiskTests(unittest.TestCase):
         self.assertEqual(moves, [])
         self.assertIn('Disconnect', problems[0])
 
+    @unittest.skipIf(os.geteuid() == 0, 'root may read everything')
+    def test_disks_that_may_not_be_read_are_passed_over(self):
+        locked = self.base/'efi'
+        locked.mkdir()
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        self.old.rename(self.new)
+        with mock.patch.object(disks, 'mounted', return_value=[locked]):
+            self.assertEqual(len(self.cat.scan()['offline_roots']), 2)
+        self.assertEqual(self.follow(locked, self.new)[0], [(str(self.old), str(self.new))])
+
+    @unittest.skipIf(os.geteuid() == 0, 'root may read everything')
+    def test_an_unreadable_old_place_moves_only_the_archive_folders(self):
+        self.old.rename(self.new)
+        self.old.mkdir()
+        self.old.chmod(0)
+        self.addCleanup(self.old.chmod, 0o700)
+        self.assertEqual(self.follow(self.new)[0], [(str(self.old/'Astro'/n), str(self.new/'Astro'/n)) for n in 'ab'])
+
     def test_connected_or_missing_disks_change_nothing(self):
         self.new.mkdir()
         self.assertEqual(self.follow(self.new), ([], []))
