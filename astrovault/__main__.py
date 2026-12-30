@@ -472,7 +472,7 @@ def main():
         args.port=desktop.place(args.port,__version__,database)
         if args.port is None:
             return
-        if sys.stdout is None or not sys.stdout.isatty():
+        if not desktop.terminal():
             desktop.log_to(database.parent)
     catalog=Catalog(args.db)
     if args.find_objects or args.object:

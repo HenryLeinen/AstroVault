@@ -85,6 +85,12 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(post(Origin='https://attacker.example'), 403)
         self.assertFalse(json.load(urlopen(f'http://127.0.0.1:{port}/api/app'))['quit'])
 
+    def test_output_that_goes_nowhere_is_no_terminal(self):
+        with open(desktop.os.devnull, 'w') as nowhere:
+            for output in (nowhere, None):
+                with mock.patch.object(desktop.sys, 'stdout', output):
+                    self.assertFalse(desktop.terminal())
+
     def test_folders_of_each_system(self):
         with mock.patch.dict(desktop.os.environ, {'LOCALAPPDATA': '/local'}):
             desktop.os.environ.pop('XDG_DATA_HOME', None)

@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WINDOWS, MAC = sys.platform == 'win32', sys.platform == 'darwin'
-PORT = 8787 if MAC else 8931  # the app on a Mac has no options
+PORT = 8787 if MAC or WINDOWS else 8931  # the menu entries have no options
 
 
 def app():
@@ -69,12 +69,18 @@ def main():
 
     def start():
         if WINDOWS:
-            command = [next((program/'versions').glob('*/Scripts/astrovaultw.exe')), '--open', '--port', str(PORT)]
+            command = [next((program/'versions').glob('*/Scripts/astrovaultw.exe')), '--open']
         elif MAC:
             command = [home/'Applications/AstroVault.app/Contents/MacOS/AstroVault']
         else:
             command = [program/'current/bin/astrovault', '--open', '--port', str(PORT)]
         return subprocess.Popen([str(c) for c in command], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def start_from_menu():
+        if not WINDOWS:
+            return start()
+        os.environ.update(env)
+        os.startfile(Path(os.environ['APPDATA'])/'Microsoft/Windows/Start Menu/Programs/AstroVault.lnk')
 
     def end():
         # The installer ends AstroVault on the usual port; here it may run on another one.
@@ -84,22 +90,23 @@ def main():
     if app():
         raise SystemExit(f'Something runs on port {PORT} already')
     run(install)
-    first = start()
+    first = start_from_menu()
     found = until(app)
     print(found, flush=True)
     if not found['quit'] or Path(found['catalog']) != data/'catalog.sqlite3' or not (data/'astrovault.log').is_file():
         raise SystemExit('It does not run as expected')
-    if start().wait(60) or first.poll() is not None:
+    if start().wait(60) or app() != found:
         raise SystemExit('A second start has to show the page of the first one')
-    if not MAC:
+    if PORT != 8787:
         end()
     paste()  # an update
-    first.wait(60)
+    if first:
+        first.wait(60)
     if app() or len(list((program/'versions').iterdir())) != 1:
         raise SystemExit('The update left the old version behind')
     second = start()
     until(app)
-    if not MAC:
+    if PORT != 8787:
         end()
     run(remove)
     second.wait(60)

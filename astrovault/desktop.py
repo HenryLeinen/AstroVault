@@ -43,6 +43,15 @@ def shortcuts():
     return [('Home', Path.home()), ('Filesystem', Path('/')), ('Mounted drives', Path('/mnt')), ('Media', Path('/media')), ('User media', Path('/run/media'))]
 
 
+def terminal():
+    """Whether messages are seen. isatty() is no use here: on Windows it is also true for output that goes nowhere."""
+    try:
+        os.get_terminal_size(sys.stdout.fileno())
+        return True
+    except (AttributeError, OSError, ValueError):
+        return False
+
+
 def log_to(folder):
     """Without a terminal, messages go to a file beside the catalog. The previous one is kept."""
     folder.mkdir(parents=True, exist_ok=True)
