@@ -73,8 +73,11 @@ function Install-AstroVault([bool]$Remove) {
             Write-Host 'Preparing the installation ...'
             $archive = Join-Path $work 'uv.zip'
             Invoke-WebRequest -UseBasicParsing "https://github.com/astral-sh/uv/releases/download/$uvVersion/uv-x86_64-pc-windows-msvc.zip" -OutFile $archive
-            if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $uvSum) { throw 'The downloaded installation tool is damaged. Try again.' }
-            Expand-Archive -LiteralPath $archive -DestinationPath (Join-Path $work 'uv') -Force
+            # .NET instead of Get-FileHash and Expand-Archive, which are missing when PowerShell 7 has started this PowerShell.
+            $sum = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($archive))).Replace('-', '')
+            if ($sum -ne $uvSum) { throw 'The downloaded installation tool is damaged. Try again.' }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            [IO.Compression.ZipFile]::ExtractToDirectory($archive, (Join-Path $work 'uv'))
             Copy-Item -LiteralPath (Join-Path $work 'uv\uv.exe') -Destination $uv -Force
         }
         $env:UV_PYTHON_INSTALL_DIR = Join-Path $program 'python'

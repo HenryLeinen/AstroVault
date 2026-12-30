@@ -1,8 +1,8 @@
 # AstroVault
 
-A local Linux web application for cataloging astrophotography acquisitions, calibration assets and processed images. Version **0.20.2** puts AstroVault under the GPL-3.0. Version 0.20.1 fixes scans that stopped at disks you may not read. Version 0.20.0 adds **movies of moving objects**, reports far fewer false ones, lets **Sky** hide single images and fill the screen, and follows archive disks that are mounted under another name. Version 0.19.0 adds **Objects in images**, which finds and outlines the galaxies, nebulae and clusters in your stacks, **Moving objects**, which finds asteroids and comets in the lights of a session, **Sky**, which shows all stacked images at their place among the stars, and an export of Best stack selections to PixInsight's WBPP. Version 0.18.0 adds **Frame series**, a plot type that numbers the lights in order of time instead of showing the gaps between sessions, and starts new quality limits in the useful direction. Version 0.17.0 adds **Stacking status**, a list of the sessions that still need stacking, with a Todo list that follows the same rules, marks meridian flips in the charts and lets Ask AI use a newer local model and count observing nights. Version 0.16.0 adds **Best stack**, a game to find the best selection of lights for a session with predicted and measured quality scores and test stacks made by PixInsight, finds satellite and airplane trails, measures lights in the background, reads the guide scope from PHD2 guide logs, gives filters their own chart colors and makes the left menu configurable. Version 0.15.0 adds **Equipment review**, where duplicate device names are merged, devices are described and mounts, capture software and processing software get their own categories, lets saved optical trains be removed, and shows in **Catalog coverage** how many objects can be reached from your home position. Version 0.14.0 makes each optical train either monochrome or color, with filters kept per frame instead of per train, renames the image pages to **Browse images** and **Processed outputs** and links them both ways, and lets Ask AI answer what belongs to a session. Version 0.13.0 adds **Ask AI**, a chat with a local vision model (Ollama) that answers questions about your archive and images and remembers the conversation, proposes which raw lights to exclude from stacking based on each session's statistics, and loads pages much faster. Version 0.12.1 attributes WBPP crop and drizzle stack variants to their sessions. Version 0.12.0 shows what belongs to each session and campaign (calibration, stacked and processed images, WBPP logs) with clear evidence levels, reads PixInsight WBPP logs to report the real integration time of stacked images, assigns unnamed lights to targets by coordinates and scans much faster with visible progress. Version 0.11.1 listens on all IPv4 interfaces by default so the UI is reachable on your LAN. Version 0.11.0 adds interactive session/campaign quality thresholds, linked rejected-frame charts and saved LIGHT selections for stacking. Browse images, Processed outputs, Calibration library, multi-folder import, Todo, slideshow and archive statistics are retained.
+A local web application for Linux, Windows and macOS for cataloging astrophotography acquisitions, calibration assets and processed images. Version **0.20.2** puts AstroVault under the GPL-3.0. Version 0.20.1 fixes scans that stopped at disks you may not read. Version 0.20.0 adds **movies of moving objects**, reports far fewer false ones, lets **Sky** hide single images and fill the screen, and follows archive disks that are mounted under another name. Version 0.19.0 adds **Objects in images**, which finds and outlines the galaxies, nebulae and clusters in your stacks, **Moving objects**, which finds asteroids and comets in the lights of a session, **Sky**, which shows all stacked images at their place among the stars, and an export of Best stack selections to PixInsight's WBPP. Version 0.18.0 adds **Frame series**, a plot type that numbers the lights in order of time instead of showing the gaps between sessions, and starts new quality limits in the useful direction. Version 0.17.0 adds **Stacking status**, a list of the sessions that still need stacking, with a Todo list that follows the same rules, marks meridian flips in the charts and lets Ask AI use a newer local model and count observing nights. Version 0.16.0 adds **Best stack**, a game to find the best selection of lights for a session with predicted and measured quality scores and test stacks made by PixInsight, finds satellite and airplane trails, measures lights in the background, reads the guide scope from PHD2 guide logs, gives filters their own chart colors and makes the left menu configurable. Version 0.15.0 adds **Equipment review**, where duplicate device names are merged, devices are described and mounts, capture software and processing software get their own categories, lets saved optical trains be removed, and shows in **Catalog coverage** how many objects can be reached from your home position. Version 0.14.0 makes each optical train either monochrome or color, with filters kept per frame instead of per train, renames the image pages to **Browse images** and **Processed outputs** and links them both ways, and lets Ask AI answer what belongs to a session. Version 0.13.0 adds **Ask AI**, a chat with a local vision model (Ollama) that answers questions about your archive and images and remembers the conversation, proposes which raw lights to exclude from stacking based on each session's statistics, and loads pages much faster. Version 0.12.1 attributes WBPP crop and drizzle stack variants to their sessions. Version 0.12.0 shows what belongs to each session and campaign (calibration, stacked and processed images, WBPP logs) with clear evidence levels, reads PixInsight WBPP logs to report the real integration time of stacked images, assigns unnamed lights to targets by coordinates and scans much faster with visible progress. Version 0.11.1 listens on all IPv4 interfaces by default so the UI is reachable on your LAN. Version 0.11.0 adds interactive session/campaign quality thresholds, linked rejected-frame charts and saved LIGHT selections for stacking. Browse images, Processed outputs, Calibration library, multi-folder import, Todo, slideshow and archive statistics are retained.
 
-Python **3.11 or newer** is required. The launcher installs dependencies into an isolated virtual environment. Original images are indexed in place and never moved, renamed, deleted or written by AstroVault.
+Original images are indexed in place and never moved, renamed, deleted or written by AstroVault.
 
 Project resources: [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [licensing](docs/licensing.md).
 
@@ -25,9 +25,36 @@ AstroVault is free software under the [GPL-3.0](LICENSE).
 
 The screenshots use a generated demo archive; the target images are synthetic renderings, not real astrophotographs.
 
-## Start on Linux
+## Install
 
-Clone this repository or extract a source download, then open a terminal in the `AstroVault` directory:
+One command installs AstroVault for you alone, without administrator rights. It brings its own Python and changes nothing in the one you may have.
+
+**Linux and macOS** – open a terminal and enter:
+
+```bash
+curl -LsSf https://raw.githubusercontent.com/HenryLeinen/AstroVault/main/astrovault/installer/install.sh | sh
+```
+
+**Windows** – open PowerShell or the command prompt and enter:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/HenryLeinen/AstroVault/main/astrovault/installer/install.ps1 | iex"
+```
+
+Then start **AstroVault** from the application menu (Linux), the Start menu (Windows) or the Applications folder in your home folder (macOS). It opens in your browser. In **Settings & import**, add your image folder and select **Scan archive**.
+
+- **Reachable from this computer only.** To open it from other devices, start it by hand as described below.
+- **Quit** at the top of the Settings page ends AstroVault. Closing the browser page does not.
+- **Update:** enter the same command again. The catalog is kept.
+- **Remove:** `sh ~/.local/lib/astrovault/uninstall.sh` on Linux and macOS, **Settings > Apps** on Windows. The catalog and your images stay.
+
+**Windows and macOS are in beta.** All automatic tests run on both, but nobody has used them with a real archive yet, and the functions that use PixInsight (test stacks, finding the sky position) are untested there. Please [report what does not work](https://github.com/HenryLeinen/AstroVault/issues). macOS 14 or newer and 64-bit Windows 10 or newer are needed.
+
+The installers are short scripts that you can read first: [install.sh](astrovault/installer/install.sh), [install.ps1](astrovault/installer/install.ps1).
+
+## Start by hand on Linux
+
+This way needs Python **3.11 or newer** and suits a server or development. The launcher installs dependencies into an isolated virtual environment. Clone this repository or extract a source download, then open a terminal in the `AstroVault` directory:
 
 ```bash
 python3 --version
@@ -55,7 +82,7 @@ The local destination IP, localhost and the machine hostname are accepted HTTP h
 
 ### Database and rescanning
 
-Default database: `$XDG_DATA_HOME/astrovault/catalog.sqlite3`, or `~/.local/share/astrovault/catalog.sqlite3` if the variable is unset. Preferences, registered roots, optical trains, assignments and relationships are stored there.
+Default database: `$XDG_DATA_HOME/astrovault/catalog.sqlite3`, or `~/.local/share/astrovault/catalog.sqlite3` if the variable is unset. On Windows it is `%LOCALAPPDATA%\AstroVault\catalog.sqlite3`, on macOS `~/Library/Application Support/AstroVault/catalog.sqlite3`. Preferences, registered roots, optical trains, assignments and relationships are stored there.
 
 ```bash
 bash start.sh --port 8787 --db /path/to/catalog.sqlite3
@@ -65,6 +92,8 @@ bash start.sh --scan
 The second command scans registered roots once and exits. Avoid starting it while a web scan is in progress. Back up the database with SQLite's backup API, or stop the application before copying the database and its WAL files. Cached metadata can be rebuilt, but equipment assignments, manual relationships and cover preferences need the database backup.
 
 ## Upgrade from earlier versions
+
+With the installer: enter the install command again. If you started AstroVault by hand so far, you can switch to the installer; it uses the same catalog. By hand:
 
 1. Stop the running AstroVault process with Ctrl+C.
 2. Extract this update into a **new directory**, keeping the old application directory as a fallback.

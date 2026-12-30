@@ -1,6 +1,6 @@
 # Contributing to AstroVault
 
-AstroVault is a single-user Linux application. Keep changes focused and include validation of the affected behavior.
+AstroVault is a single-user application for Linux, Windows and macOS. Keep changes focused and include validation of the affected behavior.
 
 ## Local development
 
@@ -46,6 +46,6 @@ To build and verify a distribution, use a clean `dist` directory:
 
 Describe the concrete problem, the resulting behavior and relevant test results. Include any new format or metadata assumptions. For UI changes, check the affected flow in a browser as well as any pure model tests.
 
-GitHub Actions runs the Python suite, all JavaScript checks and a wheel-content check on Linux with Python 3.11 and 3.12. Local validation currently uses Python 3.12; the hosted matrix is verified only once it has run on GitHub.
+GitHub Actions runs the Python suite, all JavaScript checks and a wheel-content check on Linux with Python 3.11 and 3.12. A second workflow runs the Python suite on Windows and macOS and installs, starts, updates and removes AstroVault on all three systems (`python tools/check_installer.py <empty folder>` does the same by hand). Local validation currently uses Python 3.12; the hosted matrix is verified only once it has run on GitHub.
 
 AstroVault is licensed under the [GPL-3.0](LICENSE). By contributing, you agree that your contribution is distributed under the same license. See [licensing](docs/licensing.md) for the bundled data.

@@ -55,9 +55,17 @@ def main():
         data = home/('Library/Application Support/AstroVault' if MAC else '.local/share/astrovault')
         install, remove = ['sh', str(ROOT/'astrovault/installer/install.sh')], ['sh', str(program/'uninstall.sh')]
 
-    def run(command):
+    def run(command, stdin=None):
         print('>', *command, flush=True)
-        subprocess.run(command, env=env, check=True)
+        subprocess.run(command, env=env, check=True, stdin=stdin)
+
+    def paste():
+        # Like the line from the README, which passes the downloaded script on.
+        if WINDOWS:
+            run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-c', f"[IO.File]::ReadAllText('{ROOT/'astrovault/installer/install.ps1'}') | iex"])
+        else:
+            with open(ROOT/'astrovault/installer/install.sh', 'rb') as script:
+                run(['sh'], script)
 
     def start():
         if WINDOWS:
@@ -85,7 +93,7 @@ def main():
         raise SystemExit('A second start has to show the page of the first one')
     if not MAC:
         end()
-    run(install)  # an update
+    paste()  # an update
     first.wait(60)
     if app() or len(list((program/'versions').iterdir())) != 1:
         raise SystemExit('The update left the old version behind')
