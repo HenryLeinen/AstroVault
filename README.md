@@ -4,7 +4,7 @@ A local web application that runs on Linux, Windows and macOS, for cataloging as
 
 Original images are indexed in place and never moved, renamed, deleted or written by AstroVault.
 
-Project resources: [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [licensing](docs/licensing.md).
+Project resources: [website](https://henryleinen.github.io/AstroVault/), [changelog](CHANGELOG.md), [contributing](CONTRIBUTING.md), [architecture](docs/architecture.md), [licensing](docs/licensing.md).
 
 AstroVault is free software under the [GPL-3.0](LICENSE).
 
