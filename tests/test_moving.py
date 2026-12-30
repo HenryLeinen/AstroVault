@@ -98,6 +98,88 @@ class SearchTests(unittest.TestCase):
         for seed in (2, 3):
             self.assertEqual(search(night(seed=seed, drift=6.0, count=20))['objects'], [])
 
+    def test_warm_pixels_do_not_win_against_the_stars(self):
+        # Hundreds of bright defects, most of them only in some lights, and a mount that drifts slowly.
+        random = np.random.default_rng(4)
+        warm = np.c_[random.uniform(20, WIDTH-20, 400), random.uniform(20, HEIGHT-20, 400), random.uniform(400, 3000, 400)]
+        images = night(MOVERS[:1], defects=0)
+        for _, image in images:
+            for x, y, light in warm[random.random(400) < 0.7]:
+                dot(image, x, y, light, 1.1)
+        found = search(images)
+        self.assertEqual(found['problems'], {})
+        self.assertLessEqual(len(found['objects']), 1)
+        for o in found['objects']:
+            self.assertAlmostEqual(o['speed'], math.hypot(0.55, 0.30), delta=0.02)
+
+    def test_perfect_guiding(self):
+        self.assertEqual(len(search(night(MOVERS, drift=0))['objects']), 2)
+
+    def test_alignment_follows_distortion(self):
+        random = np.random.default_rng(3)
+        stars = np.c_[random.uniform(0, 6000, 900), random.uniform(0, 4000, 900), np.sort(random.exponential(500, 900))[::-1]+20]
+
+        def lens(points):
+            u = (points-[3000, 2000])/3000
+            return points+u*(u**2).sum(axis=1)[:, None]*12
+        first, second = (np.c_[lens(stars[:, :2]+move), stars[:, 2]] for move in ([0, 0], [500, 300]))
+        placed = moving.place(second, first)
+        self.assertLess(np.percentile(np.hypot(*(placed.forward(second[:, :2])-first[:, :2]).T), 95), 0.5)
+        np.testing.assert_allclose(placed.inverse(placed.forward(second[:50, :2])), second[:50, :2], atol=0.05)
+
+    def test_lines_and_patches_are_no_dots(self):
+        noise = np.random.default_rng(1).normal(0, 1, (4, 81, 81))
+        yy, xx = np.mgrid[-40:41, -40:41]
+        noise[0] += 40*np.exp(-yy**2/4)                    # a satellite across the way
+        noise[1] += 40*np.exp(-(xx**2+yy**2)/(2*6**2))     # the core of a galaxy
+        noise[2] += 40*np.exp(-(xx**2+yy**2)/(2*1.6**2))
+        for n in np.linspace(-4, 4, 17):                   # drawn out along the way
+            noise[3] += 8*np.exp(-((xx-n)**2+yy**2)/(2*1.6**2))
+        width = moving.beside(noise[2], (1, 0), 4)
+        self.assertEqual([moving.compact(p, (0, 1) if k == 0 else (1, 0), 8 if k == 3 else 0, width) for k, p in enumerate(noise)], [False, False, True, True])
+
+    def test_coincidences_are_missing_in_the_other_lights(self):
+        random = np.random.default_rng(2)
+        path = np.c_[np.arange(30)*3.0, np.zeros(30)]
+        detected = np.arange(30) % 3 == 0
+        noise = random.normal(0, 1, (30, 30))+20           # a nebula lies everywhere
+        chance, real = noise.copy(), noise.copy()
+        chance[detected, detected] += 6
+        real[np.arange(30), np.arange(30)] += 5
+        usual, rest, error, number = moving.appears(chance, path, detected, np.ones(30))
+        self.assertGreater(usual, 4)
+        self.assertLess(rest, 1)
+        self.assertEqual(number, 20)
+        self.assertGreater(moving.appears(real, path, detected, np.ones(30))[1], 4)
+        # An object that is missing only in cloudy lights is real.
+        clear = np.where(detected, 1, 0.3)
+        clouds = noise.copy()
+        clouds[np.arange(30), np.arange(30)] += 5*clear
+        self.assertGreater(moving.appears(clouds, path, detected, clear)[1], 3)
+
+    def test_movies_leave_wandering_defects_out(self):
+        from astrovault import movie
+        random, views = np.random.default_rng(3), []
+        for n in range(20):
+            image = random.normal(0, 5, (120, 160)).astype(np.float32)
+            dot(image, 100, 60, 300)
+            image[30+n, 20+2*n:22+2*n] += 400  # wanders with the drift of the mount
+            dot(image, 40+n, 90, 60)
+            views.append((1000.0*n, image, (40.0+n, 90.0), 1.0))
+        clean = movie.clean(views)
+        for n in (0, 10, 19):
+            self.assertLess(clean[n][1][28+n:33+n, 18+2*n:24+2*n].max(), 30)
+            self.assertGreater(clean[n][1][60, 100], 250)
+            self.assertGreater(clean[n][1][90, 40+n], 40)
+        self.assertEqual((movie.together(100, 25, 50), movie.together(15, 68, 44)), (1, 8))
+
+    def test_two_halves_of_a_path_are_joined(self):
+        times = np.r_[np.arange(8), np.arange(20, 28), np.arange(8)]*10.0
+        points = np.c_[times*0.5+100, times*0.3+50]
+        points[16:] += [0, 40]
+        tracks = [(None, np.arange(8)), (None, np.arange(8, 16)), (None, np.arange(16, 24))]
+        self.assertEqual([len(m) for _, m in moving.join(tracks, points, times)], [16, 8])
+
     def test_a_streak_is_not_a_dot(self):
         still, moving_dot = np.random.default_rng(1).normal(0, 1, (2, 81, 81))
         for n in np.linspace(-6, 6, 14):
@@ -115,6 +197,19 @@ class SearchTests(unittest.TestCase):
         with mock.patch.object(moving, 'link', lambda points, light, minutes, exposure, area: [(
                 (minutes.mean(), np.array([middle, [0.55, 0.3]])), np.array([np.flatnonzero(light == n)[0] for n in np.unique(light)]))]):
             self.assertEqual(search(night())['objects'], [])
+
+    def test_parts_equal_the_whole_image(self):
+        image = night(count=1)[0][1]
+        image[:40, :90], image[300:310, 200:260] = 0, np.nan
+        for image, pattern in ((image, ''), (image, 'RGGB'), (image[:513, :-1], 'GRBG')):
+            flat, smooth, sky = moving.prepare(image, pattern)
+            parts = moving.Parts(image, pattern, sky)
+            y, x = np.array([0, 20, 127, 128, 305, 511]), np.array([0, 95, 128, 127, 199, 697])
+            np.testing.assert_array_equal(parts.smooth[y, x], smooth[y, x])
+            self.assertLess(parts.known.sum(), parts.known.size/2)
+            y, x = (v.ravel() for v in np.indices(flat.shape))
+            np.testing.assert_array_equal(parts.flat[y, x], flat.ravel())
+            np.testing.assert_array_equal(parts.smooth[y, x], smooth.ravel())
 
     def test_too_few_or_unreadable_lights(self):
         self.assertEqual(search(night(MOVERS, count=5))['objects'], [])
@@ -206,6 +301,51 @@ class SessionTests(unittest.TestCase):
             c.execute('UPDATE frames SET present=0 WHERE id=(SELECT MAX(id) FROM frames)')
         self.assertFalse(self.movers.session(self.ref)['search']['current'])
 
+    def make_movie(self, identifier):
+        self.movers.make_movie(identifier)
+        while self.movers.running():
+            time.sleep(.05)
+        return self.movers.status()
+
+    def test_movie(self):
+        import io
+        from PIL import Image
+        first = self.run_job(self.solved)['objects'][0]
+        self.assertIsNone(first['movie'])
+        self.assertIsNone(self.movers.picture(first['id'], 'movie'))
+        self.assertIsNone(self.make_movie(first['id'])['error'])
+        made = self.movers.session(self.ref)['objects'][0]['movie']
+        film = Image.open(io.BytesIO(self.movers.picture(first['id'], 'movie')))
+        self.assertEqual((film.format, film.n_frames), ('GIF', made['pictures']))
+        self.assertGreaterEqual(film.n_frames, 10)
+        centers = []
+        for n in range(film.n_frames):
+            film.seek(n)
+            colors = np.asarray(film.convert('RGB')).astype(int)[40:-40]  # without the letters
+            y, x = np.nonzero(colors[:, :, 0]-colors[:, :, 2] > 100)
+            center = (x.min()+x.max())/2, (y.min()+y.max())/2
+            centers.append(center)
+            # The object is in the circle: brighter than most of the picture.
+            inside = colors[int(center[1])-4:int(center[1])+5, int(center[0])-4:int(center[0])+5, 2]
+            self.assertGreater(inside.max(), np.percentile(colors[:, :, 2], 90)+30)
+        steps = np.diff(np.array(centers), axis=0)
+        way = np.array(MOVERS[0][1])
+        self.assertTrue((np.abs(np.median(steps, axis=0)/np.hypot(*np.median(steps, axis=0))-way/np.hypot(*way)) < 0.2).all())
+        # A new search removes the movie together with its object.
+        self.assertTrue(all(o['movie'] is None for o in self.run_job(self.solved)['objects']))
+        with self.assertRaisesRegex(ValueError, 'no longer available'):
+            self.movers.make_movie(10**6)
+
+    def test_movie_that_fails_says_why(self):
+        first = self.run_job(self.solved)['objects'][0]
+        with self.catalog.connect() as c:
+            paths = [Path(r[0]) for r in c.execute('SELECT path FROM frames')]
+        for path in paths:
+            path.unlink()
+        status = self.make_movie(first['id'])
+        self.assertIn('cannot be reached', status['error'])
+        self.assertFalse(status['running'])
+
     def test_all_sessions_and_marks(self):
         self.assertEqual(self.movers.overview()['waiting'], 1)
         with mock.patch.object(platesolve, 'solve', lambda images, stopped, solved, slot: solved(images[0]['id'], None, 'too few stars')):
@@ -222,6 +362,16 @@ class SessionTests(unittest.TestCase):
         found = self.movers.marks(place['id'])
         self.assertEqual((found['width'], found['height']), (WIDTH, HEIGHT))
         self.assertIn((1, place['x'], place['y']), [(m['number'], m['x'], m['y']) for m in found['marks']])
+
+    def test_results_of_an_older_method_are_left_out(self):
+        self.run_job(self.solved)
+        place = self.movers.session(self.ref)['objects'][0]['positions'][0]
+        with self.catalog.connect() as c:
+            c.execute('UPDATE moving_searches SET revision=revision-1')
+        overview = self.movers.overview()
+        self.assertEqual((overview['objects'], overview['searches'], overview['outdated'], overview['waiting']), ([], {}, 1, 1))
+        self.assertEqual(self.movers.marks(place['id'])['marks'], [])
+        self.assertTrue(self.movers.session(self.ref)['search']['outdated'])
 
     def test_one_bad_session_does_not_stop_the_others(self):
         good = self.movers._waiting()[0]
@@ -252,11 +402,11 @@ class SessionTests(unittest.TestCase):
             headers = {'Content-Type': 'application/json', 'Origin': base[:-5], 'X-AstroVault': '1'}
             with urlopen(Request(base+path, json.dumps(data).encode() if data is not None else None, headers)) as response:
                 return json.load(response)
-        self.assertEqual(call('moving'), {'waiting': 1, 'objects': [], 'searches': {}})
+        self.assertEqual(call('moving'), {'waiting': 1, 'outdated': 0, 'objects': [], 'searches': {}})
         self.assertEqual(call('moving-marks?id=1')['marks'], [])
         self.assertFalse(call('moving-status')['running'])
         self.assertTrue(call('moving-session?session='+self.ref)['enough'])
-        for path, data in (('moving-search', {'session': 'session-999'}), ('moving-search', {}), ('moving-names', {'session': self.ref}), ('moving-picture?id=1', None)):
+        for path, data in (('moving-search', {'session': 'session-999'}), ('moving-search', {}), ('moving-names', {'session': self.ref}), ('moving-movie', {'id': 1}), ('moving-movie', {}), ('moving-picture?id=1', None), ('moving-picture?id=1&kind=movie', None)):
             with self.assertRaises(HTTPError):
                 call(path, data)
 

@@ -19,6 +19,7 @@ from .measurements import Measurements
 from .stacking import Stacking
 from .objects import Objects
 from .movers import Movers
+from . import disks
 from . import skyview
 from .coverage import summarize as catalog_coverage
 from .archive import listing as registered_files
@@ -41,6 +42,14 @@ def make_handler(catalog, allowed_hosts=()):
     assistant_busy = threading.Lock()  # One conversation turn at a time: the local model shares one GPU.
     # Catalog-derived responses, keyed by request path and valid until the database changes.
     responses, responses_lock, boot = {}, threading.Lock(), os.urandom(4).hex()
+    def follow_disks():
+        """Follows a disk that is mounted under another name now. False while a scan is running, which does it itself."""
+        with lock:
+            if state['running']:return False
+            moves,problems=catalog.follow_disks()
+        for m in moves:print(f"Archive disk found under another name: {m['from']} is now {m['to']}",flush=True)
+        for p in problems:print(p,file=sys.stderr,flush=True)
+        return True
     class Handler(BaseHTTPRequestHandler):
         def accepts_gzip(self):
             return any(part.split(';')[0].strip()=='gzip' for part in self.headers.get('Accept-Encoding','').split(','))
@@ -215,8 +224,9 @@ def make_handler(catalog, allowed_hosts=()):
                     return self.respond(200,movers.status())
                 if url.path=='/api/moving-picture':
                     query=parse_qs(url.query)
-                    payload=movers.picture(int(query['id'][0]),query.get('kind',['picture'])[0])
-                    return self.respond(200,payload,'image/png') if payload else self.respond(404,{'error':'Not found'})
+                    kind=query.get('kind',['picture'])[0]
+                    payload=movers.picture(int(query['id'][0]),kind)
+                    return self.respond(200,payload,'image/gif' if kind=='movie' else 'image/png') if payload else self.respond(404,{'error':'Not found'})
                 if url.path=='/api/stacking':
                     return self.respond(200,stacking.status())
                 if url.path=='/api/measure-waiting':
@@ -313,7 +323,13 @@ def make_handler(catalog, allowed_hosts=()):
                             return self.respond(409,{'error':'Wait for the current scan before searching for moving objects'})
                         value=movers.start(data.get('session'),data.get('all') is True)
                 elif path=='/api/sky-prepare': value=previews.start(data.get('ids'))
+                elif path=='/api/sky-hide': value=skyview.hide(catalog,data.get('id'),data.get('hidden'))
                 elif path=='/api/sky-cancel': value=previews.cancel()
+                elif path=='/api/moving-movie':
+                    with lock:
+                        if state['running']:
+                            return self.respond(409,{'error':'Wait for the current scan before making a movie'})
+                        value=movers.make_movie(data.get('id'))
                 elif path=='/api/moving-cancel': value=movers.cancel()
                 elif path=='/api/moving-names': value=movers.names(data.get('session'))
                 elif path=='/api/measure-cancel': value=measurements.cancel()
@@ -391,6 +407,7 @@ def make_handler(catalog, allowed_hosts=()):
                 self.respond(200,{'result':value})
             except (ValueError,KeyError,TypeError,OSError) as e:
                 self.respond(400,{'error':str(e)})
+    Handler.follow_disks = staticmethod(follow_disks)
     return Handler
 
 def objects_command(catalog, args):
@@ -409,6 +426,17 @@ def objects_command(catalog, args):
         print(json.dumps(objects.status(),indent=2))
     if args.object:
         print(json.dumps(objects.images(args.object),indent=2))
+
+def watch_disks(follow, wait=3):
+    """Looks for the archive at the start and whenever a disk has been mounted or removed."""
+    seen=None
+    while True:
+        now=disks.table()
+        try:
+            if now!=seen and follow():seen=now
+        except Exception as error:  # such as a locked catalog; tried again
+            print('Archive disks could not be checked:',error,file=sys.stderr,flush=True)
+        time.sleep(wait)
 
 def main():
     parser=argparse.ArgumentParser(description='AstroVault local astrophotography web catalog')
@@ -434,7 +462,9 @@ def main():
             address_family = socket.AF_INET6
         server_type = IPv6HTTPServer
     allowed = args.allowed_host + ([args.host] if args.host not in {'0.0.0.0','::'} else [])
-    server=server_type((args.host,args.port),make_handler(catalog,allowed))
+    handler=make_handler(catalog,allowed)
+    server=server_type((args.host,args.port),handler)
+    threading.Thread(target=watch_disks,args=(handler.follow_disks,),daemon=True).start()
     display_host = '['+args.host+']' if ':' in args.host else args.host
     print(f'AstroVault listening on {display_host}:{server.server_port}',flush=True)
     if args.host in {'0.0.0.0','::'}:

@@ -3,6 +3,7 @@
 Tables in the catalog database:
   moving_searches  one row per searched session: which lights were used, and where they lie on the sky
   moving_objects   the objects found, with their positions, speed and two small pictures
+  moving_movies    the movies made of them, as animated GIF
 """
 import contextlib
 import io
@@ -15,7 +16,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import measure, moving, platesolve, skyobjects
+from . import measure, movie, moving, platesolve, skyobjects
 from .archive import session_ref
 from .objects import SUFFIXES
 
@@ -32,6 +33,7 @@ def initialize(c):
     c.execute('''CREATE TABLE IF NOT EXISTS moving_objects(id INTEGER PRIMARY KEY, session TEXT NOT NULL REFERENCES moving_searches(session), signal REAL NOT NULL,
         detections INTEGER NOT NULL, covered INTEGER NOT NULL, started REAL NOT NULL, ended REAL NOT NULL, ra REAL, dec REAL, ra_end REAL, dec_end REAL,
         pixels_per_minute REAL NOT NULL, arcsec_per_minute REAL, angle REAL, positions TEXT NOT NULL, picture BLOB, overview BLOB, name TEXT, details TEXT)''')
+    c.execute('CREATE TABLE IF NOT EXISTS moving_movies(object INTEGER PRIMARY KEY REFERENCES moving_objects(id), movie BLOB NOT NULL, pictures INTEGER NOT NULL, added INTEGER NOT NULL, made TEXT NOT NULL)')
     c.execute('CREATE INDEX IF NOT EXISTS moving_objects_session ON moving_objects(session)')
 
 
@@ -133,13 +135,16 @@ class Movers:
             chosen = [self._lights(ref)]
             if len(chosen[0][1]) < moving.MIN_LIGHTS:
                 raise ValueError(f'At least {moving.MIN_LIGHTS} raw lights in XISF or FITS format, with their time, are needed')
+        return self._begin(self._work, len(chosen), chosen, [Path(p) for p in self.catalog.roots()])
+
+    def _begin(self, work, sessions, *values, **more):
         with self.lock:
             if self.running():
-                raise ValueError('Another session is being searched. Wait for it, or stop the search.')
+                raise ValueError('Another session is being searched, or a movie is being made. Wait for it, or stop it.')
             self.stop.clear()
-            self.job = {'running': True, 'session': None, 'title': '', 'step': 'Starting', 'done': 0, 'total': 0, 'sessions': len(chosen), 'finished': 0,
-                        'found': 0, 'failed': [], 'cancelled': False, 'error': None}
-            threading.Thread(target=self._work, args=(chosen, [Path(p) for p in self.catalog.roots()]), daemon=True).start()
+            self.job = {'running': True, 'session': None, 'title': '', 'step': 'Starting', 'done': 0, 'total': 0, 'sessions': sessions, 'finished': 0,
+                        'found': 0, 'failed': [], 'cancelled': False, 'error': None, 'movie': None, **more}
+            threading.Thread(target=work, args=values, daemon=True).start()
             return dict(self.job)
 
     def _report(self, step, done=0, total=0):
@@ -163,15 +168,17 @@ class Movers:
         with self.lock:
             self.job.update(running=False, cancelled=self.stop.is_set())
 
-    def _search(self, ref, lights, roots):
-        """Searches one session and stores the result. Returns what went wrong."""
-
+    def _reader(self, roots):
         @contextlib.contextmanager
         def read(light):
             with self.measurements.decoding(light, roots) as source:
                 yield measure.load(source, light['image_index'])
+        return read
+
+    def _search(self, ref, lights, roots):
+        """Searches one session and stores the result. Returns what went wrong."""
         try:
-            found = moving.search(lights, read, WORKERS, self._report, self.stop.is_set)
+            found = moving.search(lights, self._reader(roots), WORKERS, self._report, self.stop.is_set)
             if not self.stop.is_set() and not found['lights']:
                 raise ValueError('No light could be used. First problem: '+next(iter(found['problems'].values()), 'unknown'))
             if not self.stop.is_set():
@@ -216,6 +223,7 @@ class Movers:
             rows.append((ref, o['signal'], o['detections'], o['covered'], o['start'], o['end'], *sky, o['speed'], speed, angle, json.dumps(o['lights']),
                          _png(o['picture']), _png(o['overview'], o['overview_path'])))
         with self.catalog.connect() as c:
+            c.execute('DELETE FROM moving_movies WHERE object IN (SELECT id FROM moving_objects WHERE session=?)', (ref,))
             c.execute('DELETE FROM moving_objects WHERE session=?', (ref,))
             c.execute('INSERT OR REPLACE INTO moving_searches VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL)',
                       (ref, json.dumps([l['id'] for l in lights]), moving.REVISION, datetime.now().strftime('%Y-%m-%dT%H:%M:%S'), found['lights'],
@@ -224,27 +232,67 @@ class Movers:
             c.executemany('''INSERT INTO moving_objects(session,signal,detections,covered,started,ended,ra,dec,ra_end,dec_end,pixels_per_minute,arcsec_per_minute,angle,
                 positions,picture,overview) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''', rows)
 
+    # --- movies ----------------------------------------------------------------
+    def make_movie(self, identifier):
+        """Starts to make the movie of one object; replaces an earlier one."""
+        with self.catalog.connect() as c:
+            row = c.execute('''SELECT o.*,s.reference,s.lights,s.revision FROM moving_objects o JOIN moving_searches s ON s.session=o.session
+                WHERE o.id=?''', (identifier,)).fetchone() if type(identifier) is int else None
+        if row is None:
+            raise ValueError('This object is no longer available; reload the page')
+        if row['revision'] != moving.REVISION:
+            raise ValueError('Search this session again first')
+        session, lights = self._lights(row['session'])
+        wanted = set(json.loads(row['lights']))
+        lights = [l for l in lights if l['id'] in wanted and (row['started']-1 <= l['time'] <= row['ended']+1 or l['id'] == row['reference'])]
+        return self._begin(self._film, 1, dict(row), lights, [Path(p) for p in self.catalog.roots()], movie=identifier, session=row['session'],
+                           title=f"{row['name'] or 'Movie'} · {session['target']} · {session['night']}")
+
+    def _film(self, row, lights, roots):
+        problem = None
+        try:
+            positions = {p['id']: (p['x'], p['y']) for p in json.loads(row['positions'])}
+            views = movie.follow(lights, self._reader(roots), row['reference'], positions, WORKERS, self._report, self.stop.is_set)
+            if views is not None:
+                moved = row['pixels_per_minute']*(row['ended']-row['started'])/60
+                number = movie.together(row['signal'], len(views), moved)
+                data, pictures = movie.render(views, number, row['name'] or '')
+                with self.catalog.connect() as c:
+                    c.execute('INSERT OR REPLACE INTO moving_movies VALUES(?,?,?,?,?)', (row['id'], data, pictures, number, datetime.now().strftime('%Y-%m-%dT%H:%M:%S')))
+        except Exception as error:
+            problem = str(error) or type(error).__name__
+        with self.lock:
+            if problem:
+                self.job['failed'].append({'title': self.job['title'], 'error': problem})
+            self.job.update(running=False, finished=int(not problem), error=problem, cancelled=self.stop.is_set())
+
     # --- queries ---------------------------------------------------------------
     def overview(self):
         """The searched sessions by reference, everything found in them, and how many sessions are left."""
         waiting = len(self._waiting())
         with self.catalog.connect() as c:
-            objects = [dict(r) for r in c.execute('SELECT id,session,signal,started,pixels_per_minute,arcsec_per_minute,angle,name FROM moving_objects ORDER BY started DESC,signal DESC')]
-            return {'waiting': waiting, 'objects': objects, 'searches': {r['session']: {'searched': r['searched'], 'objects': r['objects']} for r in c.execute(
-                'SELECT s.session,s.searched,(SELECT COUNT(*) FROM moving_objects o WHERE o.session=s.session) AS objects FROM moving_searches s')}}
+            # What an older method found is left out until the session has been searched again.
+            objects = [dict(r) for r in c.execute('''SELECT o.id,o.session,o.signal,o.started,o.pixels_per_minute,o.arcsec_per_minute,o.angle,o.name FROM moving_objects o
+                JOIN moving_searches s ON s.session=o.session WHERE s.revision=? ORDER BY o.started DESC,o.signal DESC''', (moving.REVISION,))]
+            outdated = c.execute('SELECT COUNT(*) FROM moving_searches WHERE revision<>?', (moving.REVISION,)).fetchone()[0]
+            return {'waiting': waiting, 'outdated': outdated, 'objects': objects, 'searches': {r['session']: {'searched': r['searched'], 'objects': r['objects']} for r in c.execute(
+                'SELECT s.session,s.searched,(SELECT COUNT(*) FROM moving_objects o WHERE o.session=s.session) AS objects FROM moving_searches s WHERE s.revision=?', (moving.REVISION,))}}
 
     def session(self, ref):
         _, lights = self._lights(ref)
         with self.catalog.connect() as c:
             search = c.execute('SELECT * FROM moving_searches WHERE session=?', (ref,)).fetchone()
+            movies = {r['object']: {'pictures': r['pictures'], 'added': r['added'], 'made': r['made']} for r in c.execute(
+                'SELECT object,pictures,added,made FROM moving_movies WHERE object IN (SELECT id FROM moving_objects WHERE session=?)', (ref,))}
             rows = [dict(r) for r in c.execute('''SELECT id,signal,detections,covered,started,ended,ra,dec,ra_end,dec_end,pixels_per_minute,arcsec_per_minute,angle,positions,
                 name,details FROM moving_objects WHERE session=? ORDER BY signal DESC,id''', (ref,))]
         result = {'session': ref, 'lights': len(lights), 'enough': len(lights) >= moving.MIN_LIGHTS, 'search': None, 'objects': []}
         if search:
             for r in rows:
+                r['movie'] = movies.get(r['id'])
                 r['positions'], r['details'] = json.loads(r['positions']), json.loads(r['details'] or 'null')
             result.update(objects=rows, search={'searched': search['searched'], 'used': search['used'], 'problems': json.loads(search['problems']), 'solved': bool(search['solution']),
-                                                'unsolved': search['unsolved'], 'named': search['named'],
+                                                'unsolved': search['unsolved'], 'named': search['named'], 'outdated': search['revision'] != moving.REVISION,
                                                 'current': search['revision'] == moving.REVISION and set(json.loads(search['lights'])) == {l['id'] for l in lights}})
         return result
 
@@ -253,14 +301,18 @@ class Movers:
         with self.catalog.connect() as c:
             rows = c.execute('''SELECT o.id,o.session,o.name,json_extract(p.value,'$.x') AS x,json_extract(p.value,'$.y') AS y,
                 (SELECT COUNT(*) FROM moving_objects b WHERE b.session=o.session AND (b.signal>o.signal OR b.signal=o.signal AND b.id<=o.id)) AS number
-                FROM moving_objects o,json_each(o.positions) p WHERE json_extract(p.value,'$.id')=? ORDER BY number''', (identifier,)).fetchall()
+                FROM moving_objects o JOIN moving_searches s ON s.session=o.session,json_each(o.positions) p
+                WHERE s.revision=? AND json_extract(p.value,'$.id')=? ORDER BY number''', (moving.REVISION, identifier)).fetchall()
             size = c.execute('SELECT width,height FROM frames WHERE id=?', (identifier,)).fetchone()
         return {'width': size['width'] if size else None, 'height': size['height'] if size else None, 'marks': [dict(r) for r in rows]}
 
     def picture(self, identifier, kind):
-        if kind not in {'picture', 'overview'}:
+        if kind not in {'picture', 'overview', 'movie'}:
             raise ValueError('Unknown picture')
         with self.catalog.connect() as c:
+            if kind == 'movie':
+                row = c.execute('SELECT movie FROM moving_movies WHERE object=?', (identifier,)).fetchone()
+                return row[0] if row else None
             row = c.execute(f'SELECT {kind} FROM moving_objects WHERE id=?', (identifier,)).fetchone()
         return row[0] if row else None
 

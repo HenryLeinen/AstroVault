@@ -17,6 +17,22 @@ MIB = 1024 * 1024
 WORK_RESERVE = 192 * MIB
 _PIL_LOCK = threading.Lock()
 
+def _name(source, index, mtime, length, size, stretch):
+    key=hashlib.sha256(json.dumps(['preview-v3' if stretch=='sky' else 'preview-v2',str(source),index,mtime,length,size,stretch]).encode()).hexdigest()
+    return key+'.jpg'
+
+def moved(cache, frames):
+    """Keeps the previews of files whose path has changed: [(old path, new path, image index, mtime, size)]."""
+    if not cache.is_dir():return
+    stored=set(os.listdir(cache))
+    for old,new,index,mtime,length in frames:
+        for size in (384,1400):
+            for stretch in ('auto','linear','sky'):
+                name=_name(old,index,mtime,length,size,stretch)
+                if name in stored:
+                    try:os.replace(cache/name,cache/_name(new,index,mtime,length,size,stretch))
+                    except OSError:pass  # It is made again when needed.
+
 class Thumbnailer:
     def __init__(self, cache_dir, memory_mb=None):
         self.cache = Path(cache_dir)
@@ -52,8 +68,7 @@ class Thumbnailer:
         return image.transpose(transforms[orientation]) if orientation in transforms else image
 
     def _place(self, source, index, mtime, length, size, stretch):
-        key=hashlib.sha256(json.dumps(['preview-v3' if stretch=='sky' else 'preview-v2',str(source),index,mtime,length,size,stretch]).encode()).hexdigest()
-        return self.cache/(key+'.jpg')
+        return self.cache/_name(source,index,mtime,length,size,stretch)
 
     def has(self, frame, size=384, stretch='auto'):
         """Whether the preview of an unchanged file is stored already; does not touch the file."""

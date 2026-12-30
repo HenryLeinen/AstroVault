@@ -82,14 +82,18 @@ def _greens(plane, pattern):
     return options[not preferred] if stated > 0.05 and other < stated/4 else options[preferred]
 
 
-def channel(data, pattern=''):
+def colored(pattern):
+    return len(pattern) == 4 and set(pattern) == set('RGB')
+
+
+def channel(data, pattern='', greens=None):
     """One plane for the stars, and the pixels to measure the noise in (interpolated pixels would look too smooth)."""
     import numpy as np
-    if len(pattern) != 4 or set(pattern) != set('RGB'):
+    if not colored(pattern):
         return data, data
     height, width = data.shape[0]//2*2, data.shape[1]//2*2
     data = data[:height, :width]
-    greens = _greens(data, pattern)
+    greens = greens or _greens(data, pattern)
     plane = data.copy()
     padded = np.pad(data, 1, mode='reflect')
     average = (padded[:-2, 1:-1]+padded[2:, 1:-1]+padded[1:-1, :-2]+padded[1:-1, 2:])/4
@@ -152,16 +156,16 @@ def _smooth_grid(grid):
     return np.median(windows.reshape(*grid.shape, 9), axis=2)
 
 
-def _expand(grid, size, top, left, shape):
-    """Bilinear interpolation of the tile grid to all pixels."""
+def _expand(grid, size, top, left, shape, rows=slice(None), columns=slice(None)):
+    """Bilinear interpolation of the tile grid to all pixels, or to a part of them."""
     import numpy as np
     def axis(length, start, count):
         position = np.clip((np.arange(length)-start+0.5)/size-0.5, 0, count-1)
         low = np.minimum(position.astype(int), count-2)
         return low, (position-low).astype(np.float32)
     grid = grid.astype(np.float32)
-    y, fy = axis(shape[0], top, grid.shape[0])
-    x, fx = axis(shape[1], left, grid.shape[1])
+    y, fy = (v[rows] for v in axis(shape[0], top, grid.shape[0]))
+    x, fx = (v[columns] for v in axis(shape[1], left, grid.shape[1]))
     across = grid[:, x]*(1-fx)+grid[:, x+1]*fx
     return across[y]*(1-fy)[:, None]+across[y+1]*fy[:, None]
 

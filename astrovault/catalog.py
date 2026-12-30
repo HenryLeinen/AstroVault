@@ -53,6 +53,7 @@ class Catalog:
             c.execute('INSERT OR IGNORE INTO settings VALUES(1,?)', (json.dumps(DEFAULTS),))
             self._migrate_images(c)
             c.execute("CREATE TABLE IF NOT EXISTS target_covers(target TEXT PRIMARY KEY, frame_id INTEGER NOT NULL REFERENCES frames(id))")
+            c.execute('CREATE TABLE IF NOT EXISTS sky_hidden(frame_id INTEGER PRIMARY KEY REFERENCES frames(id))')
             if 'metric_meta' not in {r[1] for r in c.execute('PRAGMA table_info(frames)')}:
                 c.execute("ALTER TABLE frames ADD COLUMN metric_meta TEXT NOT NULL DEFAULT '{}'")
             if 'calibration_meta' not in {r[1] for r in c.execute('PRAGMA table_info(frames)')}:
@@ -478,6 +479,13 @@ class Catalog:
     def roots(self):
         with self.connect() as c:
             return [r[0] for r in c.execute('SELECT path FROM roots ORDER BY path')]
+    def follow_disks(self):
+        """Changes the paths of an archive disk that is mounted under another name now. Returns the changes and problems."""
+        from . import disks
+        moves,problems=disks.find(self,disks.mounted(disks.table()))
+        try:disks.move(self,moves)
+        except ValueError as error:return [],problems+[str(error)]
+        return [{'from':old,'to':new} for old,new in moves],problems
     def add_quality_export(self,path):
         path=Path(path).expanduser().resolve()
         if not path.is_file() or path.suffix.lower() not in {'.csv','.json'}:raise ValueError('Choose an existing CSV or JSON export on the Linux server')
@@ -499,6 +507,8 @@ class Catalog:
                           'unchanged':result['unchanged'], 'error_count':len(result['errors']), 'current':current,
                           'elapsed_seconds':round(time.monotonic()-started,1)})
         emit('discovering')
+        result['moved_folders'],problems=self.follow_disks()
+        result['errors']+=[{'path':'Archive folders','error':p} for p in problems]
         for root in self.roots():
             base = Path(root)
             if not base.is_dir():

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Sky**: single images can be hidden. Click a place and tick **Hide** in the list below the map. **List hidden images** shows all hidden ones to bring them back. The choice is saved in the catalog.
+- **Sky**: the zoom buttons are now on the map itself, next to a new button for a full screen view (key **F**).
+- **Moving objects** reports far fewer false objects. Warm pixels no longer mislead the alignment of the lights, the distortion of the optics is taken into account, and every track has to be a dot that really moves, leaves its place and also shows in the lights in which it was not detected. Parts of one path are joined. Sessions searched before have to be searched again; until then their old results are not listed.
+- **Movies of moving objects:** Make a movie shows an asteroid or comet on its way past the stars, in the aligned lights of the night and with a circle around it. The animated GIF can be saved and shared.
+- Searching for moving objects takes about a third less time.
+- **Archive disks that change their name** are recognized. When a disk is mounted at another place, such as `Photos` instead of `Photos1`, AstroVault compares file names, sizes and times and then follows with the archive folders. Measurements, assignments, results and previews are kept.
+
 ## 0.19.0
 
 - **Objects in images**, a new page: AstroVault finds the Messier, Caldwell, NGC, IC, Sharpless, Barnard, LDN, LBN and PGC objects in your stacks and checks in the pixels whether each one shows. The results are saved in the catalog database and can be searched by object, type, visibility and target. The image viewer lists the objects of the open image and outlines them in it, and Ask AI can look them up.

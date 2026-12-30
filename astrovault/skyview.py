@@ -11,8 +11,9 @@ WIDEST = 60               # degrees; wider fields are star trails or wrong solut
 def overview(catalog, thumbnailer=None):
     """Every solved stack with the sky positions of its corners and whether its preview is ready, and how many stacks are missing."""
     with catalog.connect() as c:
-        rows = c.execute(f'''SELECT f.id,f.path,f.image_index,f.mtime,f.size,{CURRENT} AS current,a.error,a.solution,a.width,a.height
+        rows = c.execute(f'''SELECT f.id,f.path,f.image_index,f.mtime,f.size,{CURRENT} AS current,a.error,a.solution,a.width,a.height,h.frame_id IS NOT NULL AS hidden
             FROM frames f LEFT JOIN sky_analyses a ON a.frame_id=f.id LEFT JOIN frame_classifications o ON o.frame_id=f.id
+            LEFT JOIN sky_hidden h ON h.frame_id=f.id
             WHERE f.unregistered=0 AND f.present=1 AND f.scan_error IS NULL AND COALESCE(o.kind,f.kind)='LIGHT' AND COALESCE(o.stage,f.stage)='MASTER' ''').fetchall()
     images, waiting, unsolved = [], 0, 0
     for r in rows:
@@ -28,9 +29,23 @@ def overview(catalog, thumbnailer=None):
                 continue
             # The outer edges of the corner pixels: top left, top right, bottom right, bottom left of the stored rows.
             corners = [[round(float(v), 5) for v in skyobjects.to_sky(solution, x-.5, y-.5)] for x, y in ((0, 0), (width, 0), (width, height), (0, height))]
-            images.append({'id': r['id'], 'corners': corners, 'width': width, 'height': height, 'scale': round(step, 3), 'bytes': r['size'],
+            images.append({'id': r['id'], 'corners': corners, 'width': width, 'height': height, 'scale': round(step, 3), 'bytes': r['size'], 'hidden': bool(r['hidden']),
                            'ready': bool(thumbnailer and thumbnailer.has(r, stretch='sky'))})
     return {'images': images, 'waiting': waiting, 'unsolved': unsolved}
+
+
+def hide(catalog, identifier, hidden):
+    """Leaves an image out of the sky page, or shows it there again. Nothing else changes."""
+    if type(identifier) is not int or type(hidden) is not bool:
+        raise ValueError('Choose an image to hide or show')
+    with catalog.connect() as c:
+        if not c.execute('SELECT 1 FROM frames WHERE id=? AND unregistered=0', (identifier,)).fetchone():
+            raise ValueError('This image is not in the catalog')
+        if hidden:
+            c.execute('INSERT OR IGNORE INTO sky_hidden VALUES(?)', (identifier,))
+        else:
+            c.execute('DELETE FROM sky_hidden WHERE frame_id=?', (identifier,))
+    return {'id': identifier, 'hidden': hidden}
 
 
 class Previews:

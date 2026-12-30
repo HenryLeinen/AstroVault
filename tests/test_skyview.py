@@ -40,6 +40,20 @@ class SkyViewTests(unittest.TestCase):
         self.assertGreater(corners[0][0], corners[1][0])  # east is left
         self.assertAlmostEqual(corners[0][1]-corners[3][1], 500/3600, 3)
 
+    def test_hides_images(self):
+        for n in (1, 2):
+            self.add(n, solution=self.solution(1/3600))
+        hidden = lambda: {i['id']: i['hidden'] for i in skyview.overview(self.catalog)['images']}
+        self.assertEqual(hidden(), {1: False, 2: False})
+        skyview.hide(self.catalog, 2, True)
+        skyview.hide(self.catalog, 2, True)
+        self.assertEqual(hidden(), {1: False, 2: True})
+        skyview.hide(Catalog(self.catalog.db), 2, False)
+        self.assertEqual(hidden(), {1: False, 2: False})
+        for wrong in ((9, True), ('1', True), (True, True), (1, None)):
+            with self.assertRaises(ValueError):
+                skyview.hide(self.catalog, *wrong)
+
     def test_prepares_previews(self):
         with tempfile.TemporaryDirectory() as folder:
             thumbnailer, made = Thumbnailer(folder), []

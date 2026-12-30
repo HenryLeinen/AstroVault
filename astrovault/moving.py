@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 from . import measure
 
-REVISION = 2
+REVISION = 3
 FAINTEST = 4.5            # sigma in the smoothed image, for single detections
 MOST = 150000             # sources per light; lights of the Milky Way have many
 REMAINING = 250           # sources per light that are followed, the brightest that are no stars
@@ -25,11 +25,16 @@ MIN_LIGHTS = 6
 TOLERANCE = 2.0           # pixels between a detection and its track
 CERTAIN = 8.0             # sigma of the lights added up along a track
 BRIEF = 0.3, 12.0         # a track through a smaller part of the lights needs this signal
+SHORT = 20.0              # pixels; a shorter track has to be seen in at least half of its lights
 STREAK = 0.35
 PRESENT = 0.5, 12          # its place must lie in this part of the lights, so many pixels from the edge: only then a star would be known
 CROWD = 40                # pixels around a source in which others are counted
 PASSING = ((1, 5.0), (8, 9.0), (50, 18.0))  # stars at least so many times as bright as the object hide it within so many pixels
 CUT = 40                  # half size of the pictures
+ENOUGH = 100              # stars from which the distortion of the optics is fitted as well
+AWAY = 7.0                # pixels; so far from the object its light no longer matters
+STEADY = 0.3              # part of its usual brightness that an object keeps in the lights in which it was not detected
+CONTROLS = 24             # stars that show how wide a dot is in these lights
 
 
 def middle_time(observed, exposure):
@@ -42,24 +47,75 @@ def middle_time(observed, exposure):
     return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()+(exposure or 0)/2
 
 
-def prepare(data, pattern=''):
-    """The image without sky, in units of the noise of the smoothed image."""
+def _kernel():
     import numpy as np
-    plane, _ = measure.channel(data, pattern)
+    kernel = np.exp(-0.5*(np.arange(-3, 4)/1.4)**2)
+    return (kernel/kernel.sum()).astype(np.float32)
+
+
+def prepare(data, pattern=''):
+    """The image without sky, in units of the noise of the smoothed image; plain, smoothed, and what Parts needs to repeat this."""
+    import numpy as np
+    greens = measure._greens(data[:data.shape[0]//2*2, :data.shape[1]//2*2], pattern) if measure.colored(pattern) else None
+    plane, _ = measure.channel(data, pattern, greens)
     means, _, top, left = measure._tiles(plane, 32, 3)
     if not np.isfinite(means).any():
         raise ValueError('The image contains no usable pixels')
-    flat = plane-measure._expand(measure._smooth_grid(means), 32, top, left, plane.shape)
+    grid = measure._smooth_grid(means)
+    flat = plane-measure._expand(grid, 32, top, left, plane.shape)
     empty = ~np.isfinite(plane) | (plane == 0)
     holes = empty.any()
     if holes:
         flat[empty] = 0
-    kernel = np.exp(-0.5*(np.arange(-3, 4)/1.4)**2)
-    smooth = measure._convolve(flat.astype(np.float32), (kernel/kernel.sum()).astype(np.float32))
+    smooth = measure._convolve(flat.astype(np.float32), _kernel())
     noise = float(np.nanpercentile(measure._tiles(np.where(empty, np.nan, smooth) if holes else smooth, 32, 3)[1], 40))
     if not noise > 0:
         raise ValueError('The image contains no measurable noise')
-    return flat/noise, smooth/noise
+    return flat/noise, smooth/noise, (greens, grid, top, left, noise)
+
+
+class Parts:
+    """The same two images as from prepare, when its sky and noise are known: only the parts that are asked for are calculated."""
+    SIZE = 128
+
+    def __init__(self, data, pattern, sky):
+        import numpy as np
+        self.shape = tuple(n//2*2 for n in data.shape) if measure.colored(pattern) else data.shape
+        self.data, self.pattern, self.sky = data[:self.shape[0], :self.shape[1]], pattern, sky
+        self.images = [np.empty(self.shape, np.float32) for _ in range(2)]
+        self.known = np.zeros([n//self.SIZE+1 for n in self.shape], dtype=bool)
+        self.flat, self.smooth = (Part(self, n) for n in range(2))
+
+    def need(self, y, x):
+        import numpy as np
+        wanted = np.zeros_like(self.known)
+        wanted[y//self.SIZE, x//self.SIZE] = True
+        for row, column in np.argwhere(wanted & ~self.known):
+            self._calculate(int(row)*self.SIZE, int(column)*self.SIZE)
+            self.known[row, column] = True
+
+    def _calculate(self, y, x):
+        import numpy as np
+        greens, grid, top, left, noise = self.sky
+        # The smoothing reaches three pixels beyond the part, the colors one more. An even number keeps the color pattern.
+        above, before = min(y, 4), min(x, 4)
+        rows, columns = slice(y-above, y+self.SIZE+4), slice(x-before, x+self.SIZE+4)
+        plane, _ = measure.channel(self.data[rows, columns], self.pattern, greens)
+        flat = plane-measure._expand(grid, 32, top, left, self.shape, rows, columns)
+        flat[~np.isfinite(plane) | (plane == 0)] = 0
+        smooth = measure._convolve(flat.astype(np.float32), _kernel())
+        for image, values in zip(self.images, (flat, smooth)):
+            image[y:y+self.SIZE, x:x+self.SIZE] = values[above:above+self.SIZE, before:before+self.SIZE]/noise
+
+
+class Part:
+    """One image of Parts; gives the values at rows and columns like an array."""
+    def __init__(self, parts, number):
+        self.parts, self.number, self.shape = parts, number, parts.shape
+
+    def __getitem__(self, place):
+        self.parts.need(*place)
+        return self.parts.images[self.number][place]
 
 
 def sources(flat, smooth, limit=FAINTEST):
@@ -88,8 +144,72 @@ def sources(flat, smooth, limit=FAINTEST):
     return np.stack([x+part(smooth[y, x-1], smooth[y, x+1]), y+part(smooth[y-1, x], smooth[y+1, x]), center], axis=1)
 
 
+class Place:
+    """Where the pixels of one light lie in the reference light: shifted, turned and scaled, and bent a little by the optics."""
+    def __init__(self, terms, bend=None, middle=(0, 0), size=1.0):
+        import numpy as np
+        self.terms, self.bend, self.middle, self.size = terms, bend, np.asarray(middle, float), size
+        self.back = np.linalg.inv(terms[:2])
+
+    @staticmethod
+    def _powers(points, middle, size):
+        import numpy as np
+        # Outside of the stars used for the fit a cubic would run away.
+        x, y = np.clip((points-middle)/size, -1.05, 1.05).T
+        return np.stack([np.ones(len(x)), x, y, x*x, x*y, y*y, x**3, x*x*y, x*y*y, y**3], axis=1)
+
+    def _bent(self, points):
+        return self._powers(points, self.middle, self.size)@self.bend if self.bend is not None else 0
+
+    def forward(self, points):
+        import numpy as np
+        flat = np.atleast_2d(points)@self.terms[:2]+self.terms[2]
+        return flat+self._bent(flat)
+
+    def inverse(self, points):
+        import numpy as np
+        points = np.atleast_2d(points)
+        flat = points
+        for _ in range(4 if self.bend is not None else 0):
+            flat = points-self._bent(flat)
+        return (flat-self.terms[2])@self.back
+
+
+def defects(found, times):
+    """For every light, which of its sources lie at a place of the sensor that shows one all through the night.
+
+    Some cameras have thousands of warm pixels. In an alignment by the brightest sources they would win against the stars.
+    """
+    import numpy as np
+    width, height = (int(max((f[:, k].max() for f in found.values() if len(f)), default=0))+4 for k in (0, 1))
+    first, span = min(times[i] for i in found), max(max(times[i] for i in found)-min(times[i] for i in found), 1e-6)
+    seen, parts, cells = np.zeros(width*height, np.uint16), np.zeros(width*height, np.uint8), {}
+    blocks = {i: min(int((times[i]-first)/span*BLOCKS), BLOCKS-1) for i in found}
+    for i, f in found.items():
+        cells[i] = (np.round(f[:, 1]).astype(np.int64)+1)*width+np.round(f[:, 0]).astype(np.int64)+1
+        around = np.unique(np.concatenate([cells[i]+dy*width+dx for dy in (-1, 0, 1) for dx in (-1, 0, 1)]))
+        seen[around] += 1
+        parts[around] |= 1 << blocks[i]
+    # Stars can keep their pixels for a while too, but not in most parts of the night.
+    several = np.array([bin(n).count('1') for n in range(256)])[parts]
+    return {i: (seen[c] > max(4, len(found)/5)) & (several[c] > len(set(blocks.values()))/2) for i, c in cells.items()}
+
+
+def align(found, times, reference):
+    """Places of all lights, None for those whose stars do not match the reference, and which sources are defects."""
+    import numpy as np
+    fixed = defects(found, times)
+    clean = {i: f[~fixed[i]] for i, f in found.items()}
+    places = {i: place(f, clean[reference]) for i, f in clean.items()}
+    # With perfect guiding the stars stay on their pixels as well. Then nothing but noise is left without them.
+    if sum(p is not None for p in places.values()) < max(3, 0.3*len(found)):
+        places = {i: place(f, found[reference]) for i, f in found.items()}
+        fixed = {i: np.zeros(len(f), dtype=bool) for i, f in found.items()}
+    return places, fixed
+
+
 def place(found, reference):
-    """Six numbers that move the positions of one light onto the reference light, or None."""
+    """The Place of one light in the reference light, or None."""
     import numpy as np
     # Saturated stars have no good center; the ones after them do.
     ours, theirs = found[:300], reference[:300]
@@ -99,15 +219,33 @@ def place(found, reference):
     pairs = np.array(paired[0])
     source, target = ours[pairs[:, 0], :2], theirs[pairs[:, 1], :2]
     terms = np.linalg.lstsq(np.c_[source, np.ones(len(source))], target, rcond=None)[0]
-    for reach in (3.0, 1.5, 1.5):
+
+    def affine(many, others, reach):
         # More stars all over the image than the matching uses.
-        moved = found[:2000, :2]@terms[:2]+terms[2]
-        index, distance = _nearest(moved, reference[:3000, :2], reach)
+        index, distance = _nearest(Place(terms).forward(found[:many, :2]), reference[:others, :2], reach)
         good = distance < reach
-        if good.sum() < measure.MIN_STARS:
+        return good, np.linalg.lstsq(np.c_[found[:many, :2][good], np.ones(good.sum())], reference[index[good], :2], rcond=None)[0] if good.sum() >= measure.MIN_STARS else None
+    for reach in (3.0, 1.5, 1.5):
+        good, better = affine(2000, 3000, reach)
+        if better is None:
             return None
-        terms = np.linalg.lstsq(np.c_[found[:2000, :2][good], np.ones(good.sum())], reference[index[good], :2], rcond=None)[0]
-    return terms
+        terms = better
+    # A wide field shifted by hundreds of pixels is distorted differently: its corners are off by several pixels.
+    best = Place(terms)
+    if good.sum() < ENOUGH:
+        return best
+    flat = best.forward(found[:2000, :2])
+    middle = (flat.min(axis=0)+flat.max(axis=0))/2
+    size = float((flat.max(axis=0)-flat.min(axis=0)).max()/2)
+    bent = best
+    for many, others, reach in ((500, 750, 8.0), (1000, 1500, 4.0), (2000, 3000, 2.0), (2000, 3000, 1.5)):
+        index, distance = _nearest(bent.forward(found[:many, :2]), reference[:others, :2], reach)
+        close = distance < reach
+        if close.sum() < ENOUGH:
+            return best
+        bend = np.linalg.lstsq(Place._powers(flat[:many][close], middle, size), reference[index[close], :2]-flat[:many][close], rcond=None)[0]
+        bent = Place(terms, bend, middle, size)
+    return bent if close.sum() > good.sum() else best
 
 
 def _cells(points, size):
@@ -147,6 +285,16 @@ def _nearest(a, b, reach):
     return index, distance
 
 
+def _nearest_other(points, others):
+    """Distance to the closest other point, up to 20 pixels. The points are among the others."""
+    import numpy as np
+    i, j = _pairs(points, others, 20.0)
+    d = np.hypot(*(points[i]-others[j]).T)
+    result = np.full(len(points), 20.0)
+    np.minimum.at(result, i[d > 0.01], d[d > 0.01])
+    return result
+
+
 def _returning(points, block, reach):
     """How many sources from quite different times lie at the place of each source."""
     import numpy as np
@@ -167,13 +315,13 @@ def _returning(points, block, reach):
     return count
 
 
-def leftovers(sky, sensor, light, minutes, strength):
+def leftovers(sky, sensor, light, minutes, strength, fixed):
     """Which sources are neither stars nor sensor defects, and which are stars."""
     import numpy as np
     block = np.minimum((minutes-minutes.min())/max(minutes.max()-minutes.min(), 1e-6)*BLOCKS, BLOCKS-1).astype(np.int64)[light]
     stars = _returning(sky, block, SAME_PLACE) >= 2
     # Without any drift stars stay on the same pixel too, which changes nothing: they are gone already.
-    result = ~stars & (_returning(sensor, block, SAME_PIXEL) < 3)
+    result = ~stars & ~fixed & (_returning(sensor, block, SAME_PIXEL) < 3)
     # In the Milky Way countless stars near the limit show in one light or another. The brighter leftovers are worth more.
     for n in range(len(minutes)):
         mine = np.flatnonzero(result & (light == n))
@@ -299,18 +447,41 @@ def link(points, light, minutes, exposure, area):
     return sorted(tracks, key=lambda t: -len(t[1]))
 
 
-def cutout(flat, terms, position, half=(CUT, CUT), step=1):
+def join(tracks, points, minutes_of):
+    """Joins tracks that are parts of one path: gaps of clouds or a passed star can divide it."""
+    import numpy as np
+    result = []
+    for track, members in tracks:
+        for n, (_, others) in enumerate(result):
+            both = np.union1d(members, others)
+            t = minutes_of[both]
+            line = _curve(t, points[both], t.max()-t.min() > 90)
+            off = np.abs(at(line, t)-points[both]).max(axis=1)
+            if off.max() < 1.5*TOLERANCE and np.percentile(off, 80) < TOLERANCE:
+                result[n] = line, both
+                break
+        else:
+            result.append((track, members))
+    return result
+
+
+def cutout(flat, place, position, half=(CUT, CUT), step=1):
     """The surroundings of a place in the reference light, taken from another light; empty where it has no pixels."""
     import numpy as np
-    inverse = np.linalg.inv(terms[:2])
     xx, yy = np.meshgrid(position[0]+step*np.arange(-half[0], half[0]+1), position[1]+step*np.arange(-half[1], half[1]+1))
-    x, y = ((np.stack([xx.ravel(), yy.ravel()], axis=1)-terms[2])@inverse).T
+    return sample(flat, place, np.stack([xx.ravel(), yy.ravel()], axis=1)).reshape(xx.shape)
+
+
+def sample(flat, place, points):
+    """Values of another light at places of the reference light; empty outside of it."""
+    import numpy as np
+    x, y = place.inverse(points).T
     x0, y0 = np.floor(x).astype(int), np.floor(y).astype(int)
     fx, fy = x-x0, y-y0
     inside = (x0 >= 0) & (y0 >= 0) & (x0 < flat.shape[1]-1) & (y0 < flat.shape[0]-1)
     x0, y0 = np.where(inside, x0, 0), np.where(inside, y0, 0)
     value = (flat[y0, x0]*(1-fx)+flat[y0, x0+1]*fx)*(1-fy)+(flat[y0+1, x0]*(1-fx)+flat[y0+1, x0+1]*fx)*fy
-    return np.where(inside, value, np.nan).reshape(xx.shape).astype(np.float32)
+    return np.where(inside, value, np.nan).astype(np.float32)
 
 
 def signal(picture):
@@ -349,20 +520,207 @@ def streak(picture, direction, blur):
     return float((beside(dx, dy)-beside(-dy, dx))/middle) if middle > 0 else 1.0
 
 
+def added(pictures):
+    """The mean of pictures without the extreme values, because stars pass through. Places outside of a light are sorted to the end."""
+    import numpy as np
+    ordered, count = np.sort(pictures, axis=0), np.isfinite(pictures).sum(axis=0)
+    rank = np.arange(len(pictures))[:, None, None]
+    kept = (rank >= np.floor(0.1*count)) & (rank < np.maximum(np.ceil(0.85*count), 1)) & (rank < count)
+    return (np.where(kept, ordered, 0).sum(axis=0)/np.maximum(kept.sum(axis=0), 1)).astype(np.float32)
+
+
 def confirm(pictures):
     """Judges the pictures along a track, in order of time: the added picture, its signal and that of three parts of the night."""
     import numpy as np
-
-    def added(part):
-        # Stars pass through the picture, so the extreme values are left out. Places outside of a light are sorted to the end.
-        ordered, count = np.sort(part, axis=0), np.isfinite(part).sum(axis=0)
-        rank = np.arange(len(part))[:, None, None]
-        kept = (rank >= np.floor(0.1*count)) & (rank < np.maximum(np.ceil(0.85*count), 1)) & (rank < count)
-        return (np.where(kept, ordered, 0).sum(axis=0)/np.maximum(kept.sum(axis=0), 1)).astype(np.float32)
     stack = np.stack(pictures)
     whole = added(stack)
     parts = [signal(added(p))[0] for p in np.array_split(stack, 3) if len(p)]
     return whole, signal(whole)[0], parts
+
+
+def beside(picture, direction, reach):
+    """Light left and right of the middle in one direction, as a part of that in the middle."""
+    import numpy as np
+    _, smooth = signal(picture)
+    half = len(picture)//2
+    yy, xx = np.mgrid[-half:half+1, -half:half+1]
+    level = np.median(smooth[(np.hypot(xx, yy) > 9) & (np.hypot(xx, yy) < half-3)])
+    middle = smooth[half-1:half+2, half-1:half+2].max()-level
+    dx, dy = np.asarray(direction)/max(np.hypot(*direction), 1e-9)
+    return float(np.mean([smooth[half+round(s*dy*reach), half+round(s*dx*reach)]-level for s in (-1, 1)])/middle) if middle > 0 else 1.0
+
+
+def compact(picture, direction, blur, width):
+    """Whether the middle of a picture is a dot and no line or patch. width: what stars show beside their middle in these lights."""
+    dx, dy = direction
+    limit = max(width, 0.1)+0.25
+    # Along its way an object may be drawn out by its motion during the exposure, across it never.
+    across = [(-dy, dx), (dx-dy, dx+dy), (dx+dy, dy-dx)] if blur < 2 else [(-dy, dx)]
+    return all(beside(picture, d, 4) < limit for d in across) and beside(picture, direction, 4+blur/2) < limit+(0.1 if blur >= 2 else 0)
+
+
+def clearness(controls):
+    """How well each light shows the comparison stars, as a part of a good light: clouds, dawn and a low altitude hide faint objects."""
+    import numpy as np
+    heights = np.array([[signal(np.nan_to_num(c))[1][CUT-1:CUT+2, CUT-1:CUT+2].max() if np.isfinite(c).all() else np.nan for c in light] for light in controls])
+    if not heights.size:
+        return np.ones(len(controls))
+    known = np.isfinite(heights).sum(axis=0) >= 0.5*len(heights)
+    if known.sum() < 3:
+        return np.ones(len(controls))
+    heights = heights[:, known]/np.nanpercentile(heights[:, known], 75, axis=0)
+    good = np.isfinite(heights).sum(axis=1) >= 3
+    result = np.ones(len(controls))
+    result[good] = np.clip(np.nanmedian(heights[good], axis=1), 0, 1.5)
+    return result
+
+
+def appears(values, path, detected, clear):
+    """Checks a track in single lights, each compared with the same place while the object is elsewhere.
+
+    values: brightness in light n (row) at the place of the object in light k (column), in sigma. Stars, nebulae and galaxies are the
+    same in both and cancel. clear: how sensitive each light is. Returns the brightness in the lights with a detection, that in the
+    others, both for a good light, the error of the latter, and the number of the others.
+    """
+    import numpy as np
+    differences = np.full(len(values), np.nan)
+    for n in range(len(values)):
+        elsewhere = (np.hypot(*(path-path[n]).T) > AWAY) & np.isfinite(values[:, n])
+        if elsewhere.sum() >= 3 and np.isfinite(values[n, n]):
+            differences[n] = values[n, n]-np.median(values[elsewhere, n])
+    known = np.isfinite(differences) & (clear > 0.1)
+    seen, others = known & detected, known & ~detected
+    if not seen.any():
+        return 0.0, 0.0, 0.0, 0
+    usual = float(np.median(differences[seen]/clear[seen]))
+    weight = float((clear[others]**2).sum())
+    if not weight:
+        return usual, 0.0, 0.0, 0
+    # One satellite must not speak for the others.
+    rest = np.clip(differences[others], -5, 2*max(usual, 1))
+    return usual, float((rest*clear[others]).sum()/weight), 1/math.sqrt(weight), int(others.sum())
+
+
+def drift(spot, first, last, used, places, found, bright, minutes):
+    """How far the stars around a place seem to move between the beginning and the end of a track, in pixels.
+
+    They stand still, unless the lights are not aligned well there. Then a track is likely to be one of them.
+    """
+    import numpy as np
+    around = bright[np.abs(bright-spot).max(axis=1) < 500]
+    if len(around) < 5:
+        return 0.0
+    ends = [[], []]
+    third = (last-first)/3
+    for n, l in enumerate(used):
+        end = 0 if first <= minutes[n] <= first+third else 1 if last-third <= minutes[n] <= last else None
+        if end is None:
+            continue
+        ours = places[l['id']].forward(found[l['id']][:3000, :2])
+        index, distance = _nearest(around, ours, 12.0)
+        near = distance < 12
+        if near.sum() >= 5:
+            ends[end].append(np.median(ours[index[near]]-around[near], axis=0))
+    return float(np.hypot(*(np.median(ends[1], axis=0)-np.median(ends[0], axis=0)))) if ends[0] and ends[1] else 0.0
+
+
+def judge(views, looks, used, places, found, minutes, light, signals, stars, brightness, bright, why=None):
+    """Which of the tracks are moving objects, by what the lights show along them. why collects the reasons against the others."""
+    import numpy as np
+    objects, start = [], used[0]['time']
+    why = [] if why is None else why
+    usual = float(np.median([l['exposure'] or 60 for l in used]))
+    dots = [added(np.stack(c)) for c in zip(*(looks[l['id']][1] for l in used if l['id'] in looks))]
+    width = float(np.median([beside(d, w, 4) for d in dots for w in ((1, 0), (0, 1))])) if dots else 0.3
+    rows = np.array([n for n, l in enumerate(used) if l['id'] in looks])
+    clear = clearness([looks[used[n]['id']][1] for n in rows])
+    for k, v in enumerate(views):
+        first, last, members = v['first'], v['last'], v['members']
+        way = at(v['track'], last)-at(v['track'], first)
+        moved = float(np.hypot(*way))
+        seen = [(int(n), *looks[used[n]['id']][0][k][:2]) for n in rows if looks[used[n]['id']][0][k][0] is not None]
+        seen = [s for s in seen if np.isfinite(s[1][CUT-3:CUT+4, CUT-3:CUT+4]).all()]
+        # Where the track passes a star, the light of the star proves nothing.
+        free = np.ones(len(seen), dtype=bool)
+        if seen:
+            places_then = at(v['track'], minutes[[s[0] for s in seen]])
+            own = float(np.median(signals[members]))
+            close = (np.abs(stars-v['middle']) < (v['path'].max(axis=0)-v['path'].min(axis=0))/2+PASSING[-1][1]).all(axis=1) & (brightness > own)
+            near, shine = stars[close], brightness[close]
+            for times, radius in PASSING:
+                shining = near[shine > times*own]
+                if len(shining):
+                    free[_pairs(places_then, shining, radius)[0]] = False
+        clean = [s[1] for s, f in zip(seen, free) if f]
+        if len(clean) < MIN_LIGHTS or sum(bool(np.isin(s[0], light[members])) for s, f in zip(seen, free) if f) < MIN_LIGHTS-1:
+            why.append((k, 'too few clean lights'))
+            continue
+        picture, strength, parts = confirm(clean)
+        if strength < CERTAIN or min(parts) < 0.25*strength/math.sqrt(3) or min(parts) < 2.5:
+            why.append((k, f'weak {strength:.1f} {min(parts):.1f}'))
+            continue
+        blur = moved/max(float(last-first), 1e-6)*usual/60
+        if streak(picture, way, blur) > STREAK or not compact(picture, way, blur, width):
+            why.append((k, 'no dot'))
+            continue
+        if strength < BRIEF[1] and len(seen) < BRIEF[0]*len(used) or moved < SHORT and len(np.unique(light[members])) < 0.5*len(seen):
+            why.append((k, 'brief'))
+            continue
+        # A defect of the sensor moves past the stars because the mount drifts, but stays on its pixels.
+        chosen = sorted(int(n) for n in light[members])
+        pixels = np.concatenate([places[used[n]['id']].inverse(at(v['track'], [minutes[n]])) for n in chosen])
+        if np.percentile(np.hypot(*(pixels-np.median(pixels, axis=0)).T), 90) < 3:
+            why.append((k, 'sensor'))
+            continue
+        # Outside of the reference light the alignment is not certain to the last pixels.
+        if not v['inside'] and moved < SHORT:
+            why.append((k, 'outside'))
+            continue
+        shift = drift(v['middle'], first, last, used, places, found, bright, minutes)
+        if shift > max(1.5, 0.3*moved):
+            why.append((k, f'stars move too {shift:.1f} of {moved:.1f}'))
+            continue
+        # The object is there in the other lights too, also before and after its detections; coincidences are not.
+        # Farther out the path is not known well enough.
+        margin = (last-first)/2
+        within = (minutes[rows] >= first-margin) & (minutes[rows] <= last+margin)
+        values = np.stack([looks[used[n]['id']][0][k][2] for n in rows[within]])[:, rows[within]]
+        amount, rest, error, number = appears(values, at(v['track'], minutes[rows[within]]), np.isin(rows[within], chosen), clear[within])
+        if amount < 2 or number >= 3 and rest < max(STEADY*amount, 2.5*error):
+            why.append((k, f'not steady {amount:.1f} {rest:.1f} {error:.2f} {number}'))
+            continue
+        overview = np.nanmax(np.stack([np.nan_to_num(s[2]) for s in seen]), axis=0)
+        corner = v['middle']-np.array(v['half'])*v['step']
+        a, b = at(v['track'], first), at(v['track'], last)
+        objects.append({
+            'signal': round(strength, 1), 'parts': [round(p, 1) for p in parts], 'detections': len(chosen), 'covered': len(seen),
+            'start': start+float(first)*60, 'end': start+float(last)*60, 'from': a.tolist(), 'to': b.tolist(),
+            'speed': moved/max(float(last-first), 1e-6), 'path': v['path'].tolist(),
+            'lights': [{'id': used[n]['id'], 'time': used[n]['time'], 'x': round(float(x), 1), 'y': round(float(y), 1)} for n, (x, y) in zip(chosen, pixels)],
+            'picture': picture, 'overview': overview, 'overview_path': ((v['path']-corner)/v['step']).tolist()})
+    return objects
+
+
+def each(step, work, lights, workers, report, stopped, problems):
+    """The results of the work for every light, by its id. Lights that fail are left out, and problems says why."""
+    from concurrent.futures import ThreadPoolExecutor
+    results = {}
+    report(step, 0, len(lights))
+
+    def one(light):
+        if stopped():
+            return None
+        try:
+            return work(light)
+        except (OSError, ValueError) as error:
+            problems[light['id']] = str(error) or type(error).__name__
+            return None
+    with ThreadPoolExecutor(workers) as pool:
+        for done, (light, result) in enumerate(zip(lights, pool.map(one, lights)), 1):
+            report(step, done, len(lights))
+            if result is not None:
+                results[light['id']] = result
+    return results
 
 
 def search(lights, read, workers=4, report=None, stopped=lambda: False):
@@ -371,34 +729,16 @@ def search(lights, read, workers=4, report=None, stopped=lambda: False):
     Returns the reference light, the lights that could not be used, and the objects. Positions are pixels of the reference.
     """
     import numpy as np
-    from concurrent.futures import ThreadPoolExecutor
     lights = sorted(lights, key=lambda l: l['time'])
     report = report or (lambda step, done, total: None)
-    problems, shape = {}, {}
+    problems, shape, skies = {}, {}, {}
 
     def everywhere(step, work, chosen):
-        done, results = 0, {}
-        report(step, 0, len(chosen))
-
-        def one(light):
-            if stopped():
-                return None
-            try:
-                return work(light)
-            except (OSError, ValueError) as error:
-                problems[light['id']] = str(error) or type(error).__name__
-                return None
-        with ThreadPoolExecutor(workers) as pool:
-            for light, result in zip(chosen, pool.map(one, chosen)):
-                done += 1
-                report(step, done, len(chosen))
-                if result is not None:
-                    results[light['id']] = result
-        return results
+        return each(step, work, chosen, workers, report, stopped, problems)
 
     def detect(light):
         with read(light) as (data, pattern):
-            flat, smooth = prepare(data, pattern)
+            flat, smooth, skies[light['id']] = prepare(data, pattern)
             del data
         shape[light['id']] = flat.shape
         return sources(flat, smooth)
@@ -409,12 +749,12 @@ def search(lights, read, workers=4, report=None, stopped=lambda: False):
     order = sorted(found, key=lambda i: -len(found[i]))
     reference = order[len(order)//4]  # a good light, but none with an odd excess of sources
     places = {}
-    for i in found:
-        terms = place(found[i], found[reference])
-        if terms is None:
+    aligned, fixed = align(found, {l['id']: l['time'] for l in lights}, reference)
+    for i, found_place in aligned.items():
+        if found_place is None:
             problems[i] = 'The stars do not match those of the other lights'
         else:
-            places[i] = terms
+            places[i] = found_place
     used = [l for l in lights if l['id'] in places]
     result.update(reference=reference, lights=len(used))
     if len(used) < MIN_LIGHTS:
@@ -423,14 +763,15 @@ def search(lights, read, workers=4, report=None, stopped=lambda: False):
     start = used[0]['time']
     minutes = np.array([(l['time']-start)/60 for l in used])
     sensor = np.concatenate([found[l['id']][:, :2] for l in used])
-    sky = np.concatenate([found[l['id']][:, :2]@places[l['id']][:2]+places[l['id']][2] for l in used])
+    sky = np.concatenate([places[l['id']].forward(found[l['id']][:, :2]) for l in used])
     light = np.concatenate([np.full(len(found[l['id']]), n) for n, l in enumerate(used)])
     strength = np.concatenate([found[l['id']][:, 2] for l in used])
-    rest, stars = leftovers(sky, sensor, light, minutes, strength)
+    rest, stars = leftovers(sky, sensor, light, minutes, strength, np.concatenate([fixed[l['id']] for l in used]))
     stars, brightness = sky[stars], strength[stars]
     sky, light, signals = sky[rest], light[rest], strength[rest]
     height, width = shape[reference]
     tracks = link(sky, light, minutes, float(np.median([l['exposure'] or 60 for l in used])), width*height)
+    tracks = join(tracks, sky, minutes[light])
     if not tracks or stopped():
         return result
 
@@ -438,7 +779,7 @@ def search(lights, read, workers=4, report=None, stopped=lambda: False):
         t = minutes[light[members]]
         spot, inside = at(track, (t.min()+t.max())/2), 0
         for l in used:
-            x, y = (spot-places[l['id']][2])@np.linalg.inv(places[l['id']][:2])
+            x, y = places[l['id']].inverse(spot)[0]
             high, wide = shape[l['id']]
             inside += PRESENT[1] <= x < wide-PRESENT[1] and PRESENT[1] <= y < high-PRESENT[1]
         return inside >= PRESENT[0]*len(used)
@@ -454,55 +795,30 @@ def search(lights, read, workers=4, report=None, stopped=lambda: False):
         low, high = path.min(axis=0), path.max(axis=0)
         step = max(1, math.ceil((high-low).max()/360))
         views.append({'track': track, 'members': members, 'first': t.min(), 'last': t.max(), 'path': path,
-                      'middle': (low+high)/2, 'half': tuple(int(v) for v in np.ceil((high-low)/2/step)+30), 'step': step})
+                      'middle': (low+high)/2, 'inside': bool((low >= 0).all() and (high < [width, height]).all()), 'half': tuple(int(v) for v in np.ceil((high-low)/2/step)+30), 'step': step})
+
+    # Clear stars of the reference light, away from others, for comparison; and all of its bright ones.
+    bright = found[reference][~fixed[reference]][:3000, :2]
+    middling = bright[len(bright)//10:len(bright)//2]
+    alone = middling[_nearest_other(middling, found[reference][:, :2]) > 12] if len(middling) else middling
+    inner = (alone > CUT).all(axis=1) & (alone < np.array([width, height])-CUT).all(axis=1)
+    controls = alone[inner][:CONTROLS]
 
     def look(item):
         n = next(k for k, l in enumerate(used) if l['id'] == item['id'])
         with read(item) as (data, pattern):
-            flat, smooth = prepare(data, pattern)
+            parts = Parts(data, pattern, skies[item['id']])
             del data
-        terms, pictures = places[item['id']], []
+        flat, smooth = parts.flat, parts.smooth
+        where, pictures = places[item['id']], []
         for v in views:
             inside = v['first'] <= minutes[n] <= v['last']
-            pictures.append((cutout(flat, terms, at(v['track'], minutes[n])) if inside else None,
-                             cutout(smooth, terms, v['middle'], v['half'], v['step']) if inside else None))
-        return pictures
+            pictures.append((cutout(flat, where, at(v['track'], minutes[n])) if inside else None,
+                             cutout(smooth, where, v['middle'], v['half'], v['step']) if inside else None,
+                             sample(smooth, where, at(v['track'], minutes))))
+        return pictures, [cutout(flat, where, c) for c in controls]
     looks = everywhere('Checking the tracks', look, used)
-    for k, v in enumerate(views):
-        seen = [(n, *looks[l['id']][k]) for n, l in enumerate(used) if l['id'] in looks and looks[l['id']][k][0] is not None]
-        seen = [s for s in seen if np.isfinite(s[1][CUT-3:CUT+4, CUT-3:CUT+4]).all()]
-        # Where the track passes a star, the light of the star proves nothing.
-        free = np.ones(len(seen), dtype=bool)
-        if seen:
-            places_then = at(v['track'], minutes[[s[0] for s in seen]])
-            own = float(np.median(signals[v['members']]))
-            close = (np.abs(stars-v['middle']) < (v['path'].max(axis=0)-v['path'].min(axis=0))/2+PASSING[-1][1]).all(axis=1) & (brightness > own)
-            near, shine = stars[close], brightness[close]
-            for times, radius in PASSING:
-                shining = near[shine > times*own]
-                if len(shining):
-                    free[_pairs(places_then, shining, radius)[0]] = False
-        clean = [s[1] for s, f in zip(seen, free) if f]
-        if len(clean) < MIN_LIGHTS or sum(bool(np.isin(s[0], light[v['members']])) for s, f in zip(seen, free) if f) < MIN_LIGHTS-1:
-            continue
-        picture, strength, parts = confirm(clean)
-        if strength < CERTAIN or min(parts) < 0.25*strength/math.sqrt(3) or min(parts) < 2.5:
-            continue
-        way = at(v['track'], v['last'])-at(v['track'], v['first'])
-        blur = float(np.hypot(*way))/max(float(v['last']-v['first']), 1e-6)*float(np.median([l['exposure'] or 60 for l in used]))/60
-        if streak(picture, way, blur) > STREAK or strength < BRIEF[1] and len(seen) < BRIEF[0]*len(used):
-            continue
-        overview = np.nanmax(np.stack([np.nan_to_num(s[2]) for s in seen]), axis=0)
-        chosen = sorted(int(n) for n in light[v['members']])
-        corner = v['middle']-np.array(v['half'])*v['step']
-        a, b = at(v['track'], v['first']), at(v['track'], v['last'])
-        result['objects'].append({
-            'signal': round(strength, 1), 'parts': [round(p, 1) for p in parts], 'detections': len(chosen), 'covered': len(seen),
-            'start': start+float(v['first'])*60, 'end': start+float(v['last'])*60, 'from': a.tolist(), 'to': b.tolist(),
-            'speed': float(np.hypot(*(b-a)))/max(float(v['last']-v['first']), 1e-6), 'path': v['path'].tolist(),
-            'lights': [{'id': used[n]['id'], 'time': used[n]['time'], 'x': round(float(x), 1), 'y': round(float(y), 1)}
-                       for n in chosen for x, y in [((at(v['track'], minutes[n])-places[used[n]['id']][2])@np.linalg.inv(places[used[n]['id']][:2])).tolist()]],
-            'picture': picture, 'overview': overview, 'overview_path': ((v['path']-corner)/v['step']).tolist()})
+    result['objects'] = judge(views, looks, used, places, found, minutes, light, signals, stars, brightness, bright)
     # Two tracks through the same object: the clearer one stays.
     result['objects'].sort(key=lambda o: -o['signal'])
     kept = []

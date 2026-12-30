@@ -98,6 +98,7 @@ When upgrading from version 0.1, the first launch migrates the per-file catalog 
 - Overview summaries now include FWHM, star count and eccentricity alongside the other metrics.
 - Time-series and frame-series scatter plots and histograms for HFR, FWHM, guiding RMS, sensor temperature, eccentricity and detected stars. Graph individual sessions, whole campaigns or custom session sets built with compact selectors; filter by optical train and filter. Graphs include min/median/max and measurement coverage, plus integration bars by filter and observing night. Hover over time-series dots for frame details. No graphing CDN or additional runtime dependency is needed.
 - Import error reporting, missing-file flags and offline-root retention. A rescan does not erase relationships or equipment assignments.
+- Archive disks that are mounted under another name (`/run/media/you/Photos` instead of `/run/media/you/Photos1`) are recognized while AstroVault runs and at every scan. The paths in the catalog follow only when at least 90 % of a sample of files from all missing folders have the same place, size and time on the mounted disk. If two mounted disks match equally well, or the catalog already has entries for the new place, nothing is changed and the reason is printed. Network folders are not searched.
 
 ## Monthly observing-year dashboard
 
@@ -323,26 +324,34 @@ Pixel positions `x`, `y` count from 0 at the first stored pixel. `tools/build_sk
 
 ### Sky
 
-**Sky** shows all stacked images with a known sky position at their true place, size and orientation, in front of the bright stars and constellations. Drag to move and scroll or pinch to zoom; the arrow keys, **+** and **−** work as well. **Go to** jumps to a target, **Filter** shows the stacks of one filter only.
+**Sky** shows all stacked images with a known sky position at their true place, size and orientation, in front of the bright stars and constellations. Drag to move and scroll or pinch to zoom; the **+** and **−** buttons on the map, the arrow keys and the **+** and **−** keys work as well. **⛶** or the **F** key fills the screen with the map; clicking a place then lists its images over the lower part. **Esc**, **F** or **⛶** returns. **Go to** jumps to a target, **Filter** shows the stacks of one filter only.
 
 The checkboxes above the map show or hide **Frames**, **Constellations**, the **Equatorial grid** with right ascension and declination, the **Horizon** (the ground below it is shaded), the **Meridian** (dashed below the horizon) and the **Compass** points on the horizon. Your browser remembers the choice. The last three need your **Home position** in the settings. They show the sky of the moment and keep turning; **Time** picks another moment in the time zone of your computer, **Now** returns. The readout below the map then includes altitude and azimuth. The horizon is the ideal one, without refraction, trees or houses.
 
 Where images overlap, smaller fields lie on top of larger ones, and among fields of similar size color images and long exposures come first. Click a place to list every image there. Choosing one puts it on top; **Open image** shows it in the viewer.
 
+Tick **Hide** below an image in this list to leave it out of the sky. It stays in the list, dimmed, so you can untick it again, and a later click on the same place lists it last. **List hidden images** below the map shows all of them. The choice is saved in the catalog and applies to this page only; the image itself and all other pages stay as they are.
+
 The positions come from **Objects in images**: search your stacks there first. Stacks without a solution and fields wider than 60° are left out. The first view of a place takes a few seconds per image, because the stacks have to be read; the previews are kept. Until then an image shows as a pale blue area, and a reddish one could not be read. AstroVault prepares the best image of every target in the background as soon as you open the page; **Prepare all in the background** does the same for the others. Drizzled stacks lie below normal ones of the same field, because they take much longer to read and look the same at this size. For this page every color channel gets the same dark background, so colors are balanced for display only.
 
 ### Moving objects
 
-**Moving objects** searches the raw lights of one session for asteroids and comets. Choose a session and select **Search lights**; at least 6 lights in XISF or FITS format with their time are needed, and lights of different filters are used together. Every light is read twice, which takes one to a few minutes. The files are only read.
+**Moving objects** searches the raw lights of one session for asteroids and comets. Choose a session and select **Search lights**; at least 6 lights in XISF or FITS format with their time are needed, and lights of different filters are used together. Every light is read twice, but the second time only the surroundings of possible objects are calculated. This takes one to a few minutes. The files are only read.
 
-1. All point sources of each light are found, and the lights are aligned by their stars, also after a meridian flip.
+1. All point sources of each light are found, and the lights are aligned by their stars, also after a meridian flip. Warm pixels are recognized and left out, and the distortion of the optics is followed. Lights that cannot be aligned are left out and listed.
 2. Sources that stay in place on the sky are stars, those that stay in place on the sensor are defects. Sources that move steadily along a line form a track.
-3. Each track is checked in the pixels: added up along the track, the lights must show a dot, not a streak, in every third of the night. Its place must lie in the frame in at least half of the lights; otherwise a star that drifts into the image would look like a moving object. Lights in which the track passes a star do not count.
+3. Each track is checked in the pixels: added up along the track, the lights must show a dot, not a streak, in every third of the night. Its place must lie in the frame in at least half of the lights; otherwise a star that drifts into the image would look like a moving object. Lights in which the track passes a star do not count. The object must also
+   - be as compact as the stars, so satellites, galaxy cores and nebulae drop out,
+   - move on the sensor, which a defect does not,
+   - move past the stars around it, which a badly aligned star does not,
+   - show up in the other lights as well, also shortly before and after its detections, as far as the stars show that these lights are clear enough.
 4. The sky position comes from one light, solved as described above. Without one, speeds are given in pixels.
 
-In tests with artificial asteroids in real lights, those with a signal of 6 σ or more in a single light were nearly all found in a normal star field. In a dense Milky Way field, all with 12 σ and about half of those with 8 σ were found. Not found are objects that move less than 8 pixels during the session or more than about 12 pixels during one exposure, and extended comets without a bright center. A single track may still be a coincidence, so look at its pictures.
+In tests with artificial asteroids in real lights, those with a signal of 6 σ or more in a single light were nearly all found in a normal star field. In a dense Milky Way field, all with 12 σ and about half of those with 8 σ were found. Objects at the very limit are missed a little more often since the checks were made stricter. Not found are objects that move less than 8 pixels during the session or more than about 12 pixels during one exposure, and extended comets without a bright center. A single track may still be a coincidence, so look at its pictures.
 
-Without a chosen session, the page lists everything found so far, and **Search … more sessions** goes through all sessions that were not searched yet. The image viewer circles the moving objects of a light; **Mark moving objects** turns the circles off.
+**Make a movie** shows one object on its way: its lights aligned by the stars, with a circle around the object, its name and the time (UTC). Reading the lights again takes about a minute. If the object is faint in a single light, each picture adds up several neighboring lights, as many as its motion allows; the page says how many. Lights that show the stars better count more. Bright spots that appear in single lights only are removed, because warm pixels would otherwise wander through the picture as well; other fast objects can disappear with them. **Save movie** downloads the animated GIF, which browsers, messengers and forums can play. The movie is kept in the catalog database until the session is searched again.
+
+Without a chosen session, the page lists everything found so far, and **Search … more sessions** goes through all sessions that were not searched yet. Results of an older version of the method are not listed until the session has been searched again. The image viewer circles the moving objects of a light; **Mark moving objects** turns the circles off.
 
 **Look up names online** asks the [SkyBoT](https://ssp.imcce.fr/webservices/skybot/) service of the IMCCE (Paris Observatory) which known objects were in the field. This is the only step that uses the Internet, and it runs only when you select it. It sends the center and radius of the field and one time, not your images or your location. A name is given if place and motion both fit.
 
