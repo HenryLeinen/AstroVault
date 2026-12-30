@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.1
 
 - Fix: with Python 3.11 or 3.12, a scan stopped with an error when an archive folder was missing and another disk, such as `/boot/efi`, may not be read by you. Such disks are passed over now.
 
