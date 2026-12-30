@@ -115,7 +115,7 @@ def metadata(path, settings, header=None, image_index=0):
     if sidecar.exists():
         if sidecar.stat().st_size > 1024 * 1024:
             raise ValueError('Sidecar exceeds 1 MB limit')
-        extra = json.loads(sidecar.read_text())
+        extra = json.loads(sidecar.read_text(encoding='utf-8-sig'))
         if not isinstance(extra, dict):
             raise ValueError('Sidecar must be a JSON object of FITS-style keys')
         h.update(extra)

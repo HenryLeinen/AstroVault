@@ -9,10 +9,14 @@ description = "Local astrophotography acquisition and calibration catalog"
 requires-python = ">=3.11"
 license = "GPL-3.0-only"
 license-files = ["LICENSE"]
-dependencies = ["numpy>=1.26,<3", "Pillow>=10.4,<13", "astropy>=6.1,<9", "xisf>=0.9.7,<0.10", "tifffile>=2024.8,<2027", "imagecodecs>=2024.9,<2027"]
+dependencies = ["numpy>=1.26,<3", "Pillow>=10.4,<13", "astropy>=6.1,<9", "xisf>=0.9.7,<0.10", "tifffile>=2024.8,<2027", "imagecodecs>=2024.9,<2027", "tzdata; sys_platform == 'win32'"]
 
 [project.scripts]
 astrovault = "astrovault.__main__:main"
+
+# The same without a console window on Windows, for the menu entry.
+[project.gui-scripts]
+astrovaultw = "astrovault.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["astrovault*"]

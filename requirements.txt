@@ -4,3 +4,4 @@ astropy>=6.1,<9
 xisf>=0.9.7,<0.10
 tifffile>=2024.8,<2027
 imagecodecs>=2024.9,<2027
+tzdata; sys_platform == "win32"

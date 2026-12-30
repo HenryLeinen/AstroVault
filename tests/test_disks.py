@@ -74,7 +74,7 @@ class DiskTests(unittest.TestCase):
         self.assertEqual(moves, [])
         self.assertIn('Disconnect', problems[0])
 
-    @unittest.skipIf(os.geteuid() == 0, 'root may read everything')
+    @unittest.skipIf(os.name != 'posix' or os.geteuid() == 0, 'every folder can be read')
     def test_disks_that_may_not_be_read_are_passed_over(self):
         locked = self.base/'efi'
         locked.mkdir()
@@ -85,7 +85,7 @@ class DiskTests(unittest.TestCase):
             self.assertEqual(len(self.cat.scan()['offline_roots']), 2)
         self.assertEqual(self.follow(locked, self.new)[0], [(str(self.old), str(self.new))])
 
-    @unittest.skipIf(os.geteuid() == 0, 'root may read everything')
+    @unittest.skipIf(os.name != 'posix' or os.geteuid() == 0, 'every folder can be read')
     def test_an_unreadable_old_place_moves_only_the_archive_folders(self):
         self.old.rename(self.new)
         self.old.mkdir()
@@ -120,11 +120,22 @@ class DiskTests(unittest.TestCase):
         self.assertIn('both places', problems[0])
         self.assertEqual([f['path'] for f in self.cat.frames()], before)
 
+    def test_disks_of_a_mac(self):
+        volumes = '/Volumes/My Photos\n/Volumes/Share'
+        mounts = '/dev/disk3s1s1 on / (apfs, sealed, local)\n/dev/disk4s1 on /Volumes/My Photos (exfat, local, noowners)\n//me@nas/Share on /Volumes/Share (smbfs, nodev)\n'
+        self.assertEqual(disks._mac(volumes, mounts), [Path('/Volumes/My Photos')])
+
+    def test_whole_drives(self):
+        # As when E:\\ becomes F:\\ on Windows: the separator belongs to the drive.
+        with mock.patch.object(disks.os, 'sep', '\\'):
+            self.assertEqual(disks._replaced({'a': ['E:\\x.fits', 'E:\\', 'EE:\\x']}, 'E:\\', 'F:\\'), {'a': ['F:\\x.fits', 'F:\\', 'EE:\\x']})
+            self.assertEqual(disks._replaced('E:\\Astro\\x', 'E:\\Astro', 'F:\\'), 'F:\\x')
+
     def test_mount_table(self):
         text = ('271 32 8:81 / /run/media/me/My\\040Photos rw shared:219 - fuseblk /dev/sdf1 rw\n'
                 '272 32 8:81 / /mnt/again rw - fuseblk /dev/sdf1 rw\n'
                 '273 32 0:50 / /mnt/share rw - cifs //server/share rw\n')
-        self.assertEqual(disks.mounted(text), [Path('/run/media/me/My Photos')])
+        self.assertEqual(disks._linux(text), [Path('/run/media/me/My Photos')])
 
 
 if __name__ == '__main__':

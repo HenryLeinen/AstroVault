@@ -8,8 +8,13 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
+import sys
 from pathlib import Path
 
+from . import desktop
+
+REMOVABLE, FIXED = 2, 3   # what Windows calls local drives
 SAMPLES = 8     # files compared per folder
 ALIKE = 0.9     # share of them that must have the same place, size and time; some may have been changed or deleted
 PATHS = 'roots', 'frames', 'stack_logs', 'quality_exports', 'guide_log_folders', 'guide_logs', 'stack_folder'
@@ -17,7 +22,14 @@ RECORDS = ('stacking_sets', 'manifest'), ('stack_sets', 'data'), ('stack_results
 
 
 def table():
-    """The mount table as text; changes whenever a disk is mounted or removed. Empty where there is none."""
+    """The mount table as text; changes whenever a disk is mounted or removed."""
+    if sys.platform == 'win32':
+        return '\n'.join(desktop.drives())
+    if sys.platform == 'darwin':
+        try:
+            return '\n'.join(sorted(e.path for e in os.scandir('/Volumes') if not e.is_symlink()))
+        except OSError:
+            return ''
     try:
         return Path('/proc/self/mountinfo').read_text(errors='surrogateescape')
     except OSError:
@@ -26,6 +38,32 @@ def table():
 
 def mounted(text):
     """Where local disks are mounted, each disk once. Network folders are left out: they can block for minutes."""
+    if sys.platform == 'win32':
+        return [Path(p) for p in text.splitlines() if _drive_type(p) in (REMOVABLE, FIXED)]
+    if sys.platform == 'darwin':
+        return _mac(text, _mac_mounts())
+    return _linux(text)
+
+
+def _drive_type(drive):
+    import ctypes
+    return ctypes.windll.kernel32.GetDriveTypeW(drive)
+
+
+def _mac_mounts():
+    try:
+        return subprocess.run(['/sbin/mount'], capture_output=True, encoding='utf-8', errors='surrogateescape', timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+
+
+def _mac(volumes, mounts):
+    """/dev/disk4s1 on /Volumes/Photos (exfat, local, noowners)"""
+    local = {found[1] for found in re.finditer(r'^/dev/\S+ on (.+) \([^()]*\blocal\b[^()]*\)$', mounts, re.M)}
+    return [Path(v) for v in volumes.splitlines() if v in local]
+
+
+def _linux(text):
     places = {}
     for line in text.splitlines():
         first, _, second = line.partition(' - ')
@@ -36,13 +74,18 @@ def mounted(text):
     return list(places.values())
 
 
+def _inside(folder):
+    """How every path below a folder begins. The root of a Windows drive ends with its separator already."""
+    return folder if folder.endswith(os.sep) else folder+os.sep
+
+
 def _samples(catalog, roots):
     """{root: [(path, mtime, size)]}, spread over the known files of each folder."""
     result = {}
     with catalog.connect() as c:
         for root in roots:
             rows = c.execute('''SELECT DISTINCT path,mtime,size FROM frames WHERE present=1 AND unregistered=0 AND scan_error IS NULL
-                AND substr(path,1,?)=? ORDER BY path''', (len(root)+1, root+'/')).fetchall()
+                AND substr(path,1,?)=? ORDER BY path''', (len(_inside(root)), _inside(root))).fetchall()
             result[root] = [tuple(rows[n*len(rows)//SAMPLES]) for n in range(SAMPLES)] if len(rows) > SAMPLES else [tuple(r) for r in rows]
     return result
 
@@ -78,7 +121,7 @@ def find(catalog, places):
     samples, moves, problems = _samples(catalog, gone), [], []
     while gone:
         options = []
-        for old in {p for r in gone for p in (Path(r), *Path(r).parents) if p != p.parent}:
+        for old in {p for r in gone for p in (Path(r), *Path(r).parents) if p != p.parent or sys.platform == 'win32'}:  # a drive is a disk, / is not
             group = [r for r in gone if Path(r).is_relative_to(old)]
             total = sum(len(samples[r]) for r in group)
             for new in places:
@@ -113,8 +156,8 @@ def _replaced(value, old, new):
         return {k: _replaced(v, old, new) for k, v in value.items()}
     if isinstance(value, list):
         return [_replaced(v, old, new) for v in value]
-    if isinstance(value, str) and (value == old or value.startswith(old+'/')):
-        return new+value[len(old):]
+    if isinstance(value, str) and (value == old or value.startswith(_inside(old))):
+        return new if value == old else _inside(new)+value[len(_inside(old)):]
     return value
 
 
@@ -128,12 +171,14 @@ def move(catalog, moves):
             c.execute('BEGIN IMMEDIATE')
             tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             for old, new in moves:
-                size, below = len(old), old+'/'
-                frames += [(r['path'], new+r['path'][size:], r['image_index'], r['mtime'], r['size']) for r in c.execute(
-                    'SELECT path,image_index,mtime,size FROM frames WHERE substr(path,1,?)=?', (size+1, below))]
+                below, there = _inside(old), _inside(new)
+                size = len(below)
+                frames += [(r['path'], there+r['path'][size:], r['image_index'], r['mtime'], r['size']) for r in c.execute(
+                    'SELECT path,image_index,mtime,size FROM frames WHERE substr(path,1,?)=?', (size, below))]
                 for name in PATHS:
                     if name in tables:
-                        c.execute(f'UPDATE {name} SET path=?||substr(path,?) WHERE path=? OR substr(path,1,?)=?', (new, size+1, old, size+1, below))
+                        c.execute(f'UPDATE {name} SET path=CASE WHEN path=? THEN ? ELSE ?||substr(path,?) END WHERE path=? OR substr(path,1,?)=?',
+                                  (old, new, there, size+1, old, size, below))
                 for name, column in RECORDS:
                     for r in c.execute(f'SELECT id,{column} AS value FROM {name}').fetchall() if name in tables else ():
                         before = json.loads(r['value'])
