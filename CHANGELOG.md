@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.2
 
 - AstroVault is now licensed under the **GPL-3.0**.
 - The Settings page asks you to say hello on GitHub if you use AstroVault. It is a link only; nothing is sent.
