@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.0
 
 - **Sky**: single images can be hidden. Click a place and tick **Hide** in the list below the map. **List hidden images** shows all hidden ones to bring them back. The choice is saved in the catalog.
 - **Sky**: the zoom buttons are now on the map itself, next to a new button for a full screen view (key **F**).
