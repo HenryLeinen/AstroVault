@@ -79,6 +79,7 @@ class LargePreviewTests(unittest.TestCase):
         path.write_bytes((b'XISF0100'+struct.pack('<I',len(xml))+b'\0'*4+xml).ljust(4096,b'\0')+pixels)
         self.assertEqual(self.image(self.render(path)).size,(4,3))
         with path.open('r+b') as handle:handle.seek(4096);handle.write(b'\xff')
+        later=path.stat().st_mtime_ns+10**9;os.utime(path,ns=(later,later))  # the clock of Windows may not have moved on yet
         with self.assertRaisesRegex(ValueError,'checksum mismatch'):self.render(path)
     def test_miniswhite_tiff_retains_photometric_orientation(self):
         path=self.root/'white.tif';tifffile.imwrite(path,np.array([[0,255],[255,0]],dtype=np.uint8),photometric='miniswhite')
