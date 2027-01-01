@@ -12,18 +12,28 @@ AstroVault is free software under the [GPL-3.0](LICENSE).
 
 ## Screenshots
 
-![Overview: total integration, targets, sessions and acquisition quality](docs/screenshots/overview.png)
+AstroVault has a dark and a light appearance. You choose it in the settings, or let it follow your system.
+
+| Dark | Light |
+|---|---|
+| ![Target explorer in dark mode: covers, integration time, sessions and filters of six targets](docs/screenshots/targets-dark.webp) | ![The same page in light mode](docs/screenshots/targets-light.webp) |
+
+**Targets** shows your processed image, integration time, sessions and filters for each object.
+
+![Markarian's Chain with 27 galaxies outlined and named](docs/screenshots/objects.webp)
+
+**Objects in images** finds the galaxies, nebulae and clusters in your stacks and outlines them.
 
 | | |
 |---|---|
-| ![Target explorer with processed covers](docs/screenshots/targets.jpg) | ![Session contents with calibration, stacks and open questions](docs/screenshots/sessions.png) |
-| **Targets**: processed covers, integration, sessions and filters per object. | **Sessions & campaigns**: calibration, stacks and processed images per night, with open questions. |
-| ![Session contents dialog with calibration evidence](docs/screenshots/session-contents.png) | ![Stacked images with real integration time from the WBPP log](docs/screenshots/stack-integration.png) |
-| **Session contents**: each calibration frame with its evidence (documented by the WBPP log, automatic match, ambiguous). | **Stacked images**: input frames and real integration time from the WBPP log, cross-checked with `NCOMBINE`. |
-| ![HFR and guiding RMS time series for a campaign](docs/screenshots/statistics.png) | |
-| **Statistics**: per-frame HFR, guiding and other measurements for sessions and campaigns. | |
+| ![Stacked images at their place in the sky, with an equatorial grid](docs/screenshots/sky.webp) | ![The asteroid (5692) Shirao, with its type, size, orbit, links and movie](docs/screenshots/moving-objects.webp) |
+| **Sky**: all stacked images at their true place, size and orientation. | **Moving objects**: asteroids and comets in the lights of a night, what is known about them, and a movie. |
+| ![Charts of single lights beside the predicted quality of the selection](docs/screenshots/best-stack.webp) | ![Charts of HFR, guiding, temperature and FWHM, colored by filter](docs/screenshots/statistics.webp) |
+| **Best stack**: which lights should go into the stack, with the predicted quality. | **Statistics**: measurements of every light, colored by filter. |
+| ![Session with its calibration frames and the evidence for each](docs/screenshots/session-contents.webp) | ![Overview with total integration, targets, sessions and quality](docs/screenshots/overview.webp) |
+| **Session contents**: calibration frames and stacks of a night, and how certain each link is. | **Overview**: the whole archive in numbers. |
 
-The screenshots use a generated demo archive; the target images are synthetic renderings, not real astrophotographs.
+The screenshots show the archive of Henry Leinen. All astrophotographs in them © Henry Leinen.
 
 ## Install
 
@@ -386,7 +396,7 @@ In tests with artificial asteroids in real lights, those with a signal of 6 σ o
 
 Without a chosen session, the page lists everything found so far, and **Search … more sessions** goes through all sessions that were not searched yet. Results of an older version of the method are not listed until the session has been searched again. The image viewer circles the moving objects of a light; **Mark moving objects** turns the circles off.
 
-**Look up names online** asks the [SkyBoT](https://ssp.imcce.fr/webservices/skybot/) service of the IMCCE (Paris Observatory) which known objects were in the field. This is the only step that uses the Internet, and it runs only when you select it. It sends the center and radius of the field and one time, not your images or your location. A name is given if place and motion both fit.
+**Look up names online** asks the [SkyBoT](https://ssp.imcce.fr/webservices/skybot/) service of the IMCCE (Paris Observatory) which known objects were in the field. A name is given if place and motion both fit. For each named object, the [Small-Body Database](https://ssd.jpl.nasa.gov/tools/sbdb_lookup.html) of NASA's Jet Propulsion Laboratory adds what it is: its type with a short explanation, size, orbit and discovery. Links lead to its pages there and at the Minor Planet Center. If its size was never measured, a range is estimated from its brightness, for a bright and a dark surface. This is the only step that uses the Internet, and it runs only when you select it. It sends the center and radius of the field and one time to SkyBoT, and the names of the objects found to the JPL, not your images or your location. Objects named by an earlier version show their type and the links at once; look up the names again for the rest.
 
 ### Catalog coverage
 
