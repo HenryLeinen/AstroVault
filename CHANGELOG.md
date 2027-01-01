@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.0
 
 - **Moving objects** now says what a named object is: its type with a short explanation, size, orbit, discovery and distance that night, with links to its pages at NASA JPL and the Minor Planet Center. Objects that already have a name show the type and the links at once; select **Look up names online** again for the rest. This sends the names of the objects to NASA JPL.
 - Fix: searching for **moving objects** kept every light in memory and could use up all of it in a session with many large lights, so that the system ended AstroVault. Making a movie had the same fault. Each light is now freed as soon as it has been processed.
