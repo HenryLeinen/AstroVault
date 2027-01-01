@@ -75,7 +75,11 @@ def prepare(data, pattern=''):
 
 
 class Parts:
-    """The same two images as from prepare, when its sky and noise are known: only the parts that are asked for are calculated."""
+    """The same two images as from prepare, when its sky and noise are known: only the parts that are asked for are calculated.
+
+    It holds hundreds of megabytes and must be freed as soon as its light is done. So it keeps no reference to its Part objects:
+    a circle would stay in memory until Python looks for such circles, which it does far too rarely here.
+    """
     SIZE = 128
 
     def __init__(self, data, pattern, sky):
@@ -84,7 +88,14 @@ class Parts:
         self.data, self.pattern, self.sky = data[:self.shape[0], :self.shape[1]], pattern, sky
         self.images = [np.empty(self.shape, np.float32) for _ in range(2)]
         self.known = np.zeros([n//self.SIZE+1 for n in self.shape], dtype=bool)
-        self.flat, self.smooth = (Part(self, n) for n in range(2))
+
+    @property
+    def flat(self):
+        return Part(self, 0)
+
+    @property
+    def smooth(self):
+        return Part(self, 1)
 
     def need(self, y, x):
         import numpy as np

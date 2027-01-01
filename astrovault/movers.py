@@ -16,7 +16,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import measure, movie, moving, platesolve, skyobjects
+from . import measure, movie, moving, platesolve, skyobjects, smallbodies
 from .archive import session_ref
 from .objects import SUFFIXES
 
@@ -272,8 +272,11 @@ class Movers:
         waiting = len(self._waiting())
         with self.catalog.connect() as c:
             # What an older method found is left out until the session has been searched again.
-            objects = [dict(r) for r in c.execute('''SELECT o.id,o.session,o.signal,o.started,o.pixels_per_minute,o.arcsec_per_minute,o.angle,o.name FROM moving_objects o
+            objects = [dict(r) for r in c.execute('''SELECT o.id,o.session,o.signal,o.started,o.pixels_per_minute,o.arcsec_per_minute,o.angle,o.name,o.details FROM moving_objects o
                 JOIN moving_searches s ON s.session=o.session WHERE s.revision=? ORDER BY o.started DESC,o.signal DESC''', (moving.REVISION,))]
+            for o in objects:
+                details = self._details(o['name'], o.pop('details'))
+                o['type'] = details['about']['type'] if details else None
             outdated = c.execute('SELECT COUNT(*) FROM moving_searches WHERE revision<>?', (moving.REVISION,)).fetchone()[0]
             return {'waiting': waiting, 'outdated': outdated, 'objects': objects, 'searches': {r['session']: {'searched': r['searched'], 'objects': r['objects']} for r in c.execute(
                 'SELECT s.session,s.searched,(SELECT COUNT(*) FROM moving_objects o WHERE o.session=s.session) AS objects FROM moving_searches s WHERE s.revision=?', (moving.REVISION,))}}
@@ -290,11 +293,19 @@ class Movers:
         if search:
             for r in rows:
                 r['movie'] = movies.get(r['id'])
-                r['positions'], r['details'] = json.loads(r['positions']), json.loads(r['details'] or 'null')
+                r['positions'], r['details'] = json.loads(r['positions']), self._details(r['name'], r['details'])
             result.update(objects=rows, search={'searched': search['searched'], 'used': search['used'], 'problems': json.loads(search['problems']), 'solved': bool(search['solution']),
                                                 'unsolved': search['unsolved'], 'named': search['named'], 'outdated': search['revision'] != moving.REVISION,
                                                 'current': search['revision'] == moving.REVISION and set(json.loads(search['lights'])) == {l['id'] for l in lights}})
         return result
+
+    @staticmethod
+    def _details(name, text):
+        """What is stored about a named object. Objects named before 0.22 have no details yet, but their type and links are known."""
+        details = json.loads(text or 'null')
+        if name and details and 'about' not in details:
+            details['about'] = smallbodies.about(name, details.get('class'))
+        return details
 
     def marks(self, identifier):
         """Where moving objects lie in one light."""
@@ -318,7 +329,9 @@ class Movers:
 
     # --- names -----------------------------------------------------------------
     def names(self, ref):
-        """Asks SkyBoT which known objects were in the field. Sends the center and size of the field and one time, nothing else."""
+        """Asks SkyBoT which known objects were in the field, and the JPL what is known about those that were found.
+
+        Sends the center and size of the field and one time to SkyBoT, and the names to the JPL, nothing else."""
         with self.catalog.connect() as c:
             search = c.execute('SELECT * FROM moving_searches WHERE session=?', (ref,)).fetchone()
             rows = c.execute('SELECT * FROM moving_objects WHERE session=? ORDER BY signal DESC', (ref,)).fetchall()
@@ -332,7 +345,7 @@ class Movers:
         moment = (min(r['started'] for r in rows)+max(r['ended'] for r in rows))/2
         radius = min(math.hypot(width, height)/2*skyobjects.scale(solution)*1.1, LARGEST)
         known, taken = self._ask(float(ra), float(dec), radius, moment), set()
-        named = []
+        named, unanswered = [], None
         for r in rows:
             part = (moment-r['started'])/max(r['ended']-r['started'], 1e-6)
             at_ra, at_dec = r['ra']+part*((r['ra_end']-r['ra']+180) % 360-180), r['dec']+part*(r['dec_end']-r['dec'])
@@ -347,13 +360,23 @@ class Movers:
             if best:
                 taken.add(best[1])
                 k = known[best[1]]
-                named.append((k['name'], json.dumps({'class': k['class'], 'magnitude': k['magnitude'], 'away': round(best[0], 1)}), r['id']))
+                details = {'class': k['class'], 'magnitude': k['magnitude'], 'distance': k['distance'], 'away': round(best[0], 1)}
+                about = None
+                if not unanswered:  # one failure is enough; the names count more than the details
+                    try:
+                        about = smallbodies.ask(k['name'], k['class'])
+                    except OSError as error:
+                        unanswered = str(error) or type(error).__name__
+                before = json.loads(r['details'] or '{}')
+                if about or r['name'] == k['name'] and before.get('about'):
+                    details['about'] = about or before['about']
+                named.append((k['name'], json.dumps(details), r['id']))
             else:
                 named.append((None, None, r['id']))
         with self.catalog.connect() as c:
             c.executemany('UPDATE moving_objects SET name=?,details=? WHERE id=?', named)
             c.execute('UPDATE moving_searches SET named=? WHERE session=?', (datetime.now().strftime('%Y-%m-%dT%H:%M:%S'), ref))
-        return self.session(ref)
+        return self.session(ref) | {'unanswered': unanswered}
 
     def _ask(self, ra, dec, radius, moment):
         when = datetime.fromtimestamp(moment, timezone.utc)
@@ -375,7 +398,7 @@ class Movers:
         for k in answer:
             try:
                 number = k.get('Num')
-                known.append({'name': f"({number}) {k['Name']}" if number else k['Name'], 'class': k.get('Class'), 'magnitude': k.get('VMag (mag)'),
+                known.append({'name': f"({number}) {k['Name']}" if number else k['Name'], 'class': k.get('Class'), 'magnitude': k.get('VMag (mag)'), 'distance': k.get('dg (ua)'),
                               'ra': _degrees(k['RA (hms)'], True), 'dec': _degrees(k['DEC (dms)']), 'error': min(float(k.get('Err (arcsec)') or 0), 60),
                               'east': float(k['dRA (arcsec/h)']), 'north': float(k['dDEC (arcsec/h)'])})
             except (KeyError, TypeError, ValueError):

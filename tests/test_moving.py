@@ -1,17 +1,19 @@
 import contextlib
+import gc
 import json
 import math
 import tempfile
 import threading
 import time
 import unittest
+import weakref
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from astrovault import platesolve
+from astrovault import platesolve, smallbodies
 from astrovault.archive import session_ref
 from astrovault.catalog import Catalog
 from astrovault.measurements import Measurements
@@ -211,6 +213,23 @@ class SearchTests(unittest.TestCase):
             np.testing.assert_array_equal(parts.flat[y, x], flat.ravel())
             np.testing.assert_array_equal(parts.smooth[y, x], smooth.ravel())
 
+    def test_lights_do_not_stay_in_memory(self):
+        alive, most = weakref.WeakSet(), []
+        original = moving.Parts.__init__
+
+        def begin(self, *args):
+            original(self, *args)
+            alive.add(self)
+            most.append(len(alive))
+        gc.collect()
+        gc.disable()  # Python looks for circles too rarely to rely on it
+        self.addCleanup(gc.enable)
+        with mock.patch.object(moving.Parts, '__init__', begin):
+            self.assertTrue(search(night(MOVERS[:1]), workers=1)['objects'])
+        self.assertEqual(len(most), COUNT)
+        self.assertLessEqual(max(most), 2)
+        self.assertEqual(len(alive), 0)
+
     def test_too_few_or_unreadable_lights(self):
         self.assertEqual(search(night(MOVERS, count=5))['objects'], [])
         images = night(MOVERS)
@@ -289,11 +308,29 @@ class SessionTests(unittest.TestCase):
             answer = mock.MagicMock()
             answer.__enter__.return_value.read.return_value = json.dumps([entry('Wrong way', 1, -1), entry('Iris', 5, 1), entry('Far', 300, 1), {'Name': 'Broken'}]).encode()
             return answer
-        with mock.patch('astrovault.movers.urllib.request.urlopen', service):
+        asked_about = []
+        def about(name, skybot):
+            asked_about.append((name, skybot))
+            return smallbodies.about(name, skybot) | {'full_name': '7 Iris', 'diameter': 199.8}
+        with mock.patch('astrovault.movers.urllib.request.urlopen', service), mock.patch.object(smallbodies, 'ask', about):
             named = self.movers.names(self.ref)
+        self.assertEqual(asked_about, [('(7) Iris', 'MB')])
+        self.assertIsNone(named['unanswered'])
+        self.assertEqual((named['objects'][0]['details']['about']['type'], named['objects'][0]['details']['about']['diameter'], named['objects'][1]['details']), ('Main-belt asteroid', 199.8, None))
+        self.assertEqual({o['name']: o['type'] for o in self.movers.overview()['objects']}, {'(7) Iris': 'Main-belt asteroid', None: None})
+        # Without an answer the name still counts, and what was known stays.
+        with mock.patch('astrovault.movers.urllib.request.urlopen', service), mock.patch.object(smallbodies, 'ask', side_effect=OSError('offline')):
+            again = self.movers.names(self.ref)
+        self.assertEqual((again['unanswered'], again['objects'][0]['name'], again['objects'][0]['details']['about']['diameter']), ('offline', '(7) Iris', 199.8))
+        with self.catalog.connect() as c:  # named by an earlier version
+            c.execute('''UPDATE moving_objects SET details='{"class":"Comet","magnitude":9,"away":1}',name='2P' WHERE name IS NOT NULL''')
+        old = self.movers.session(self.ref)['objects'][0]['details']['about']
+        self.assertEqual((old['type'], old['links'][0]['url'][-7:], 'full_name' in old), ('Comet', 'sstr=2P', False))
+        with self.catalog.connect() as c:
+            c.execute("UPDATE moving_objects SET name='(7) Iris' WHERE name IS NOT NULL")
         self.assertEqual([o['name'] for o in named['objects']], ['(7) Iris', None])
         self.assertAlmostEqual(named['objects'][0]['details']['away'], 5, delta=0.3)
-        self.assertEqual(len(asked), 1)
+        self.assertEqual(len(asked), 2)
         self.assertNotIn('Field', asked[0].full_url)
         self.assertEqual(asked[0].headers, {'User-agent': 'asteroid-lookup'})
 
